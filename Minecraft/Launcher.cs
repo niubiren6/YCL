@@ -69,9 +69,13 @@ namespace YCL.Minecraft
                     .Select(a => Replace(a, placeholders)).ToList();
             }
 
+            var memory = Config.Current.InstanceMemory.TryGetValue(version.Id, out var instanceMem) && instanceMem > 0
+                ? instanceMem
+                : Config.Current.MemoryMB;
+
             var result = new List<string>
             {
-                "-Xmx" + Config.Current.MemoryMB + "M",
+                "-Xmx" + memory + "M",
                 "-Dfile.encoding=UTF-8",
                 "-Dstdout.encoding=UTF-8",
                 "-Dstderr.encoding=UTF-8"

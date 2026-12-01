@@ -20,6 +20,7 @@ namespace YCL
     public partial class MainWindow : Window
     {
         private Account _account;
+        private McVersion _currentVersion;
         private List<McVersion> _installed = new List<McVersion>();
         private List<VersionEntry> _remote = new List<VersionEntry>();
         private CancellationTokenSource _loginCts;
@@ -90,7 +91,8 @@ namespace YCL
             {
                 if (App.AutoPage == "download") ShowPage(PageDownload);
                 else if (App.AutoPage == "settings") ShowPage(PageSettings);
-                else if (App.AutoPage == "mods") NavMods_Click(null, null);
+                else if (App.AutoPage == "mods" || App.AutoPage == "vsetup") { ShowPage(PageVersionSetup); LoadVersionSetup(); }
+                else if (App.AutoPage == "vselect") ShowPage(PageVersionSelect);
             }
 
             if (!string.IsNullOrEmpty(App.AutoCategory))
@@ -154,37 +156,93 @@ namespace YCL
             PageLaunch.Visibility = page == PageLaunch ? Visibility.Visible : Visibility.Collapsed;
             PageDownload.Visibility = page == PageDownload ? Visibility.Visible : Visibility.Collapsed;
             PageSettings.Visibility = page == PageSettings ? Visibility.Visible : Visibility.Collapsed;
-            PageMods.Visibility = page == PageMods ? Visibility.Visible : Visibility.Collapsed;
+            PageVersionSelect.Visibility = page == PageVersionSelect ? Visibility.Visible : Visibility.Collapsed;
+            PageVersionSetup.Visibility = page == PageVersionSetup ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void NavLaunch_Click(object sender, RoutedEventArgs e) => ShowPage(PageLaunch);
         private void NavDownload_Click(object sender, RoutedEventArgs e) => ShowPage(PageDownload);
         private void NavSettings_Click(object sender, RoutedEventArgs e) => ShowPage(PageSettings);
 
-        private void NavMods_Click(object sender, RoutedEventArgs e)
+        private void VersionSelect_Click(object sender, RoutedEventArgs e) => ShowPage(PageVersionSelect);
+
+        private void VersionSetup_Click(object sender, RoutedEventArgs e)
         {
-            ShowPage(PageMods);
-            ModVersionList.ItemsSource = VersionList.ItemsSource;
-            if (ModVersionList.SelectedItem == null) ModVersionList.SelectedItem = VersionList.SelectedItem;
-            else LoadMods();
+            ShowPage(PageVersionSetup);
+            LoadVersionSetup();
         }
 
-        private void ModVersionList_SelectionChanged(object sender, SelectionChangedEventArgs e) => LoadMods();
+        private void BackToLaunch_Click(object sender, RoutedEventArgs e) => ShowPage(PageLaunch);
+
+        private void VersionSelectList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var item = VersionSelectList.SelectedItem as VersionItem;
+            if (item == null) return;
+            SetCurrentVersion(item.Version);
+            ShowPage(PageLaunch);
+        }
+
+        /// <summary>切换当前版本并刷新各处显示。</summary>
+        private void SetCurrentVersion(McVersion version)
+        {
+            _currentVersion = version;
+            if (version == null)
+            {
+                CurrentVersionText.Text = "未选择版本";
+                LaunchSubText.Text = "未选择版本";
+                return;
+            }
+            CurrentVersionText.Text = version.Id;
+            LaunchSubText.Text = version.Id;
+            Config.Current.LastVersion = version.Id;
+            Config.Save();
+            if (PageVersionSetup.Visibility == Visibility.Visible) LoadVersionSetup();
+        }
+
+        private void LoadVersionSetup()
+        {
+            SetupVersionText.Text = _currentVersion == null
+                ? "未选择版本"
+                : $"{_currentVersion.Id}（{_currentVersion.Type}）\n{(_currentVersion.InheritsFrom == null ? "" : "继承自 " + _currentVersion.InheritsFrom + "\n")}{_currentVersion.Folder}";
+            SetupMemory.Text = _currentVersion != null && Config.Current.InstanceMemory.TryGetValue(_currentVersion.Id, out var mem)
+                ? mem.ToString() : "";
+            SetupJava.Text = _currentVersion != null && Config.Current.InstanceJava.TryGetValue(_currentVersion.Id, out var java)
+                ? java : "";
+            SetupHint.Text = "";
+            LoadMods();
+        }
+
+        private void SaveVersionSetup_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentVersion == null) return;
+            var id = _currentVersion.Id;
+            if (int.TryParse(SetupMemory.Text.Trim(), out var mem) && mem > 0)
+                Config.Current.InstanceMemory[id] = mem;
+            else
+                Config.Current.InstanceMemory.Remove(id);
+
+            var java = SetupJava.Text.Trim();
+            if (java.Length > 0) Config.Current.InstanceJava[id] = java;
+            else Config.Current.InstanceJava.Remove(id);
+
+            Config.Save();
+            SetupHint.Text = "已保存";
+            Log.Info($"已保存版本设置：{id}");
+        }
 
         private void LoadMods()
         {
             try
             {
-                var item = ModVersionList.SelectedItem as VersionItem;
-                if (item?.Version == null)
+                if (_currentVersion == null)
                 {
-                    ModStatus.Text = "先在左侧选择一个已安装的版本";
+                    ModStatus.Text = "先选择一个已安装的版本";
                     ModList.ItemsSource = null;
                     return;
                 }
-                var folder = ModService.ModsFolder(item.Version);
+                var folder = ModService.ModsFolder(_currentVersion);
                 ModsPathText.Text = "mods 目录：" + folder;
-                var mods = ModService.List(item.Version);
+                var mods = ModService.List(_currentVersion);
                 ModList.ItemsSource = mods;
                 var enabled = mods.Count(m => m.Enabled);
                 ModStatus.Text = $"{mods.Count} 个文件（启用 {enabled} / 禁用 {mods.Count - enabled}）";
@@ -227,9 +285,8 @@ namespace YCL
 
         private void ModOpenFolder_Click(object sender, RoutedEventArgs e)
         {
-            var item = ModVersionList.SelectedItem as VersionItem;
-            if (item?.Version == null) return;
-            var folder = ModService.ModsFolder(item.Version);
+            if (_currentVersion == null) return;
+            var folder = ModService.ModsFolder(_currentVersion);
             try
             {
                 Directory.CreateDirectory(folder);
@@ -362,26 +419,34 @@ namespace YCL
         {
             _installed = await Task.Run(() => VersionService.ScanInstalled());
             var items = _installed.Select(v => VersionItem.FromVersion(v, true)).ToList();
-            VersionList.ItemsSource = items;
+            VersionSelectList.ItemsSource = items;
             if (items.Count > 0)
             {
                 var last = Config.Current.LastVersion;
                 var target = items.FirstOrDefault(i => i.Id == last) ?? items[0];
-                VersionList.SelectedItem = target;
+                VersionSelectList.SelectedItem = target;
+                SetCurrentVersion(target.Version);
+            }
+            else
+            {
+                SetCurrentVersion(null);
             }
             Log.Info($"本地已安装 {_installed.Count} 个版本");
         }
 
         private void SelectVersion(string id)
         {
-            var item = (VersionList.ItemsSource as List<VersionItem>)?.FirstOrDefault(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-            if (item != null) VersionList.SelectedItem = item;
+            var item = (VersionSelectList.ItemsSource as List<VersionItem>)?.FirstOrDefault(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (item != null)
+            {
+                VersionSelectList.SelectedItem = item;
+                SetCurrentVersion(item.Version);
+            }
         }
 
         private async void Launch_Click(object sender, RoutedEventArgs e)
         {
-            var item = VersionList.SelectedItem as VersionItem;
-            await DoLaunchAsync(item?.Version);
+            await DoLaunchAsync(_currentVersion);
         }
 
         private async Task DoLaunchAsync(McVersion version)
@@ -390,7 +455,7 @@ namespace YCL
             {
                 if (version == null)
                 {
-                    MessageBox.Show(this, "请先在左侧选择一个已安装的版本。\n没有版本的话，去「下载」页安装一个。", "YCL");
+                    MessageBox.Show(this, "还没有选择版本。\n点「版本选择」挑一个，或去「下载」页安装一个。", "YCL");
                     return;
                 }
 
@@ -401,31 +466,39 @@ namespace YCL
                 }
 
                 LaunchButton.IsEnabled = false;
-                LaunchButton.Content = "正在启动…";
+                LaunchMainText.Text = "正在启动…";
                 Config.Current.LastVersion = version.Id;
                 Config.Save();
 
-                var java = await Task.Run(() => JavaFinder.Best(version.JavaVersion > 0 ? version.JavaVersion : 8));
+                var java = await Task.Run(() =>
+                {
+                    if (Config.Current.InstanceJava.TryGetValue(version.Id, out var customJava) && File.Exists(customJava))
+                    {
+                        var probe = JavaFinder.Probe(customJava);
+                        if (probe != null) return probe;
+                    }
+                    return JavaFinder.Best(version.JavaVersion > 0 ? version.JavaVersion : 8);
+                });
                 if (java == null)
                     throw new Exception($"这个版本需要 Java {version.JavaVersion} 或更高版本，但本机没有找到。\n请安装对应版本的 JDK，或在设置页指定 java.exe 的路径。");
                 Log.Info("使用 Java：" + java);
 
                 Launcher.Launch(version, _account, java);
-                LaunchButton.Content = "已启动";
+                LaunchMainText.Text = "已启动";
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "启动失败");
                 MessageBox.Show(this, ex.Message, "启动失败", MessageBoxButton.OK, MessageBoxImage.Error);
-                LaunchButton.Content = "启动游戏";
+                LaunchMainText.Text = "启动游戏";
             }
             finally
             {
                 LaunchButton.IsEnabled = true;
-                if (LaunchButton.Content as string == "已启动")
+                if (LaunchMainText.Text == "已启动")
                 {
                     await Task.Delay(2000);
-                    LaunchButton.Content = "启动游戏";
+                    LaunchMainText.Text = "启动游戏";
                 }
             }
         }

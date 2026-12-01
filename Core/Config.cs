@@ -32,6 +32,10 @@ namespace YCL.Core
         /// <summary>微软登录用的 ClientId；空 = 不允许微软登录</summary>
         public string MsClientId { get; set; } = "";
         public string LastVersion { get; set; } = "";
+        /// <summary>版本独立内存设置（版本 ID → MB），未设置时用全局值。</summary>
+        public Dictionary<string, int> InstanceMemory { get; set; } = new Dictionary<string, int>();
+        /// <summary>版本独立 Java 路径。</summary>
+        public Dictionary<string, string> InstanceJava { get; set; } = new Dictionary<string, string>();
         public List<Account> Accounts { get; set; } = new List<Account>();
     }
 
