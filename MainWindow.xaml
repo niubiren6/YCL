@@ -166,7 +166,18 @@
                             <TextBlock x:Name="RemoteTitle" Text="选择一个版本" FontSize="20" FontWeight="SemiBold" />
                             <TextBlock x:Name="RemoteInfo" Grid.Row="1" Text="从左侧列表选择要安装的 Minecraft 版本。" Foreground="{StaticResource Ink2}" Margin="0,8,0,0" TextWrapping="Wrap" />
                             <StackPanel Grid.Row="2" Margin="0,20,0,0">
-                                <ProgressBar x:Name="InstallProgress" Value="0" Maximum="1" Visibility="Collapsed" />
+                                <TextBlock Text="安装模组加载器" FontSize="14" FontWeight="SemiBold" />
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <ComboBox x:Name="LoaderType" Width="150" SelectionChanged="LoaderType_SelectionChanged">
+                                        <ComboBoxItem Content="Fabric" Tag="fabric" />
+                                        <ComboBoxItem Content="Forge" Tag="forge" />
+                                        <ComboBoxItem Content="OptiFine（选择本地安装包）" Tag="optifine" />
+                                    </ComboBox>
+                                    <ComboBox x:Name="LoaderVersion" Width="190" Margin="8,0,0,0" />
+                                    <Button x:Name="LoaderInstallBtn" Content="安装加载器" Style="{StaticResource GhostButton}"
+                                            Click="InstallLoader_Click" Margin="8,0,0,0" IsEnabled="False" />
+                                </StackPanel>
+                                <ProgressBar x:Name="InstallProgress" Value="0" Maximum="1" Visibility="Collapsed" Margin="0,14,0,0" />
                                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                     <Button x:Name="InstallButton" Content="安装" Style="{StaticResource PrimaryButton}" Click="Install_Click" IsEnabled="False" />
                                     <Button Content="刷新清单" Style="{StaticResource GhostButton}" Click="RefreshManifest_Click" Margin="10,0,0,0" />

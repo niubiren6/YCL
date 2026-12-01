@@ -32,12 +32,14 @@ namespace YCL
         private async Task InitAsync()
         {
             LoadSettingsToUi();
+            if (LoaderType.SelectedIndex < 0) LoaderType.SelectedIndex = 0;
             RestoreAccount();
             RefreshInstalled();
             try
             {
                 _remote = await VersionService.GetManifestAsync();
                 RemoteList.ItemsSource = _remote.Select(v => v.Id).ToList();
+                if (App.AutoPage == "download" && _remote.Count > 0) RemoteList.SelectedIndex = 0;
             }
             catch (Exception ex)
             {
@@ -288,7 +290,7 @@ namespace YCL
             }
         }
 
-        private void RemoteList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void RemoteList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             var id = RemoteList.SelectedItem as string;
             if (string.IsNullOrEmpty(id)) return;
@@ -300,6 +302,7 @@ namespace YCL
                               (installed ? "本版本已安装，可直接在「启动」页运行。" : "点击下方「安装」下载这个版本。");
             InstallButton.IsEnabled = !installed;
             InstallButton.Content = installed ? "已安装" : "安装";
+            await ReloadLoaderVersionsAsync();
         }
 
         private async void Install_Click(object sender, RoutedEventArgs e)
@@ -337,6 +340,104 @@ namespace YCL
             finally
             {
                 InstallButton.IsEnabled = true;
+                InstallProgress.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        // ---------- 加载器 ----------
+        private string SelectedLoaderType()
+            => (LoaderType.SelectedItem as ComboBoxItem)?.Tag as string ?? LoaderInstaller.Fabric;
+
+        private async void LoaderType_SelectionChanged(object sender, SelectionChangedEventArgs e)
+            => await ReloadLoaderVersionsAsync();
+
+        private async Task ReloadLoaderVersionsAsync()
+        {
+            LoaderVersion.ItemsSource = null;
+            LoaderInstallBtn.IsEnabled = false;
+            var mcId = RemoteList.SelectedItem as string;
+            if (string.IsNullOrEmpty(mcId)) return;
+            try
+            {
+                var type = SelectedLoaderType();
+                if (type == LoaderInstaller.OptiFine)
+                {
+                    LoaderVersion.ItemsSource = new[] { "（选择本地 jar）" };
+                    LoaderVersion.SelectedIndex = 0;
+                    LoaderInstallBtn.IsEnabled = true;
+                    return;
+                }
+                var list = type == LoaderInstaller.Fabric
+                    ? await LoaderInstaller.GetFabricLoadersAsync(mcId)
+                    : await LoaderInstaller.GetForgeVersionsAsync(mcId);
+                LoaderVersion.ItemsSource = list;
+                if (list.Count > 0) LoaderVersion.SelectedIndex = 0;
+                LoaderInstallBtn.IsEnabled = list.Count > 0;
+                if (list.Count == 0) Log.Warn($"{mcId} 没有找到可用的 {type} 版本");
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "加载加载器版本失败");
+            }
+        }
+
+        private async void InstallLoader_Click(object sender, RoutedEventArgs e)
+        {
+            var mcId = RemoteList.SelectedItem as string;
+            if (string.IsNullOrEmpty(mcId)) return;
+            if (!_installed.Any(v => v.Id.Equals(mcId, StringComparison.OrdinalIgnoreCase)))
+            {
+                MessageBox.Show(this, $"请先在「安装」里装好 {mcId} 的原版，再装模组加载器。", "YCL");
+                return;
+            }
+
+            var type = SelectedLoaderType();
+            string installerJar = null;
+            if (type == LoaderInstaller.OptiFine)
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "OptiFine 安装包|*.jar", Title = "选择 OptiFine 安装包" };
+                if (dlg.ShowDialog(this) != true) return;
+                installerJar = dlg.FileName;
+            }
+
+            LoaderInstallBtn.IsEnabled = false;
+            InstallProgress.Visibility = Visibility.Visible;
+            InstallProgress.Value = 0;
+            DownloadLog.Clear();
+            var progress = new Progress<InstallProgress>(p =>
+            {
+                InstallProgress.Value = p.Percent;
+                DownloadLog.AppendText(string.IsNullOrEmpty(p.Detail)
+                    ? $"{p.Stage} {p.Percent:P0}\r\n"
+                    : $"{p.Stage}：{p.Detail}（{p.Percent:P0}）\r\n");
+                DownloadLog.ScrollToEnd();
+            });
+
+            try
+            {
+                var java = await Task.Run(() => JavaFinder.Best(8));
+                string id;
+                if (type == LoaderInstaller.Fabric)
+                    id = await LoaderInstaller.InstallFabricAsync(mcId, LoaderVersion.SelectedItem as string, progress);
+                else if (type == LoaderInstaller.Forge)
+                    id = await LoaderInstaller.InstallForgeAsync(mcId, LoaderVersion.SelectedItem as string, java, progress);
+                else
+                    id = await LoaderInstaller.InstallOptiFineAsync(installerJar, java, progress);
+
+                DownloadLog.AppendText("安装完成：" + id + "\r\n");
+                RefreshInstalled();
+                var target = _installed.FirstOrDefault(v => v.Id == id);
+                if (target != null) VersionList.SelectedItem = target;
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "安装加载器失败");
+                DownloadLog.AppendText("失败：" + ex.Message + "\r\n");
+                MessageBox.Show(this, ex.Message, "安装加载器失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                LoaderInstallBtn.IsEnabled = true;
                 InstallProgress.Visibility = Visibility.Collapsed;
             }
         }

@@ -157,10 +157,31 @@ namespace YCL.Minecraft
             var result = new JObject(parent);
             foreach (var prop in child.Properties())
             {
-                if (prop.Name == "libraries" || prop.Name == "arguments")
+                if (prop.Name == "libraries")
                 {
-                    var merged = MergeArray(result[prop.Name] as JArray, prop.Value as JArray);
-                    result[prop.Name] = merged;
+                    result[prop.Name] = MergeArray(result[prop.Name] as JArray, prop.Value as JArray);
+                }
+                else if (prop.Name == "arguments")
+                {
+                    // arguments 是 { jvm: [...], game: [...] } 的对象结构，要按子键合并
+                    var parentArgs = result["arguments"] as JObject;
+                    var childArgs = prop.Value as JObject;
+                    if (parentArgs != null || childArgs != null)
+                    {
+                        var merged = new JObject();
+                        foreach (var key in new[] { "game", "jvm" })
+                        {
+                            var arr = new JArray();
+                            if (parentArgs?[key] is JArray pa) foreach (var x in pa) arr.Add(x.DeepClone());
+                            if (childArgs?[key] is JArray ca) foreach (var x in ca) arr.Add(x.DeepClone());
+                            merged[key] = arr;
+                        }
+                        result["arguments"] = merged;
+                    }
+                    else
+                    {
+                        result[prop.Name] = MergeArray(result[prop.Name] as JArray, prop.Value as JArray);
+                    }
                 }
                 else if (prop.Name == "inheritsFrom")
                 {

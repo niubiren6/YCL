@@ -13,6 +13,11 @@ does not bundle or redistribute any Minecraft files.
 ## Features
 
 - **Version management** — scans local `versions` folders, resolves `inheritsFrom` chains.
+- **Mod loaders**
+  - **Fabric** — fetched and installed from the official Fabric meta API.
+  - **Forge** — installer downloaded from Maven and executed with `--installClient`.
+  - **OptiFine** — the official installer is interactive, so YCL runs a locally
+    downloaded OptiFine installer jar.
 - **Vanilla install** — downloads the client jar, libraries, asset index/objects and log config
   with SHA-1 verification and parallel downloads; supports the BMCLAPI mirror.
 - **Accounts**
