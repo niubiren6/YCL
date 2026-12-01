@@ -14,6 +14,7 @@ namespace YCL.Minecraft
         public string Version { get; set; } = "";
         public int Major { get; set; }
         public bool Is64 { get; set; }
+        public string ArchText => Is64 ? "64 位" : "32 位";
         public override string ToString() => $"{Path} (Java {Version}{(Is64 ? "" : ", 32 位")})";
     }
 

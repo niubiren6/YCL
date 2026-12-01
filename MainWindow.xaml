@@ -471,8 +471,26 @@
                             <TextBox x:Name="SetMcDir" />
                             <TextBlock Text="Java 路径（留空自动查找）" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
                             <TextBox x:Name="SetJava" />
-                            <TextBlock Text="最大内存（MB）" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
-                            <TextBox x:Name="SetMemory" Width="160" HorizontalAlignment="Left" />
+                            <TextBlock Text="最大内存" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
+                            <Grid Width="430" HorizontalAlignment="Left">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Slider x:Name="SetMemorySlider" Minimum="512" Maximum="8192" TickFrequency="256"
+                                        IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SetMemorySlider_ValueChanged" />
+                                <TextBlock x:Name="SetMemoryText" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" MinWidth="86" />
+                            </Grid>
+                            <TextBlock Text="Java 列表（选择后启动会用这个 Java）" Margin="0,16,0,6" Foreground="{StaticResource Ink2}" />
+                            <ListBox x:Name="SetJavaList" Height="120" Background="#FAFAFB" BorderBrush="#E5E5EA" BorderThickness="1"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ItemTemplate="{StaticResource JavaRow}" />
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <Button Content="重新扫描" Style="{StaticResource GhostButton}" Click="JavaRescan_Click" />
+                                <Button Content="使用所选" Style="{StaticResource GhostButton}" Click="JavaUse_Click" Margin="8,0,0,0" />
+                                <Button Content="手动指定…" Style="{StaticResource GhostButton}" Click="JavaBrowse_Click" Margin="8,0,0,0" />
+                                <Button Content="打开目录" Style="{StaticResource GhostButton}" Click="JavaOpenFolder_Click" Margin="8,0,0,0" />
+                            </StackPanel>
                             <TextBlock Text="下载源" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
                             <ComboBox x:Name="SetSource" Width="220" HorizontalAlignment="Left" />
                             <TextBlock Text="微软登录 ClientId（Azure 应用的应用程序 ID）" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />

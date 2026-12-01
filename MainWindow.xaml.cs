@@ -65,6 +65,8 @@ namespace YCL
         private async Task InitAsync()
         {
             LoadSettingsToUi();
+            await Task.Run(() => JavaFinder.Scan(false));
+            LoadJavaList(false);
             LoaderType.ItemsSource = LoaderNames;
             LoaderType.SelectedIndex = 0;
             FilterType.ItemsSource = FilterNames;
@@ -1260,7 +1262,8 @@ namespace YCL
             var s = Config.Current;
             SetMcDir.Text = s.McDir;
             SetJava.Text = s.JavaPath;
-            SetMemory.Text = s.MemoryMB.ToString();
+            SetMemorySlider.Maximum = MaxMemoryMb();
+            SetMemorySlider.Value = Math.Max(SetMemorySlider.Minimum, Math.Min(SetMemorySlider.Maximum, s.MemoryMB));
             SetMsClient.Text = s.MsClientId;
             SetSource.ItemsSource = SourceNames;
             SetSource.SelectedIndex = string.Equals(s.DownloadSource, "official", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
@@ -1275,6 +1278,100 @@ namespace YCL
             SetFullscreen.IsChecked = s.Fullscreen;
         }
 
+        private void SetMemorySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (SetMemoryText != null) SetMemoryText.Text = ((int)e.NewValue) + " MB";
+        }
+
+        private static long _totalMemoryMb;
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct MemoryStatusEx
+        {
+            public uint Length;
+            public uint MemoryLoad;
+            public ulong TotalPhys;
+            public ulong AvailPhys;
+            public ulong TotalPageFile;
+            public ulong AvailPageFile;
+            public ulong TotalVirtual;
+            public ulong AvailVirtual;
+            public ulong AvailExtendedVirtual;
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+
+        private static long TotalMemoryMb()
+        {
+            if (_totalMemoryMb > 0) return _totalMemoryMb;
+            try
+            {
+                var status = new MemoryStatusEx { Length = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(MemoryStatusEx)) };
+                if (GlobalMemoryStatusEx(ref status)) _totalMemoryMb = (long)(status.TotalPhys / 1024 / 1024);
+            }
+            catch { }
+            if (_totalMemoryMb <= 0) _totalMemoryMb = 8192;
+            return _totalMemoryMb;
+        }
+
+        /// <summary>内存上限：留 1GB 给系统，向下取整到 256MB。</summary>
+        private static int MaxMemoryMb()
+        {
+            var max = (int)((TotalMemoryMb() - 1024) / 256 * 256);
+            return Math.Max(1024, Math.Min(65536, max));
+        }
+
+        private void JavaRescan_Click(object sender, RoutedEventArgs e) => LoadJavaList(true);
+
+        private void LoadJavaList(bool force)
+        {
+            try
+            {
+                var list = JavaFinder.Scan(force);
+                SetJavaList.ItemsSource = list;
+                var current = Config.Current.JavaPath;
+                SetJavaList.SelectedItem = list.FirstOrDefault(j => string.Equals(j.Path, current, StringComparison.OrdinalIgnoreCase));
+                if (SetJavaList.SelectedItem == null && list.Count > 0) SetJavaList.SelectedIndex = 0;
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "扫描 Java 失败");
+            }
+        }
+
+        private void JavaUse_Click(object sender, RoutedEventArgs e)
+        {
+            if (SetJavaList.SelectedItem is JavaInfo java)
+            {
+                Config.Current.JavaPath = java.Path;
+                SetJava.Text = java.Path;
+                Config.Save();
+                Log.Info("已选择 Java：" + java.Path);
+            }
+        }
+
+        private void JavaBrowse_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "java.exe|java.exe|所有文件|*.*", Title = "选择 java.exe" };
+            if (dialog.ShowDialog(this) != true) return;
+            var info = JavaFinder.Probe(dialog.FileName);
+            if (info == null)
+            {
+                MessageBox.Show(this, "这个文件不是可用的 java.exe。", "YCL", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            Config.Current.JavaPath = dialog.FileName;
+            SetJava.Text = dialog.FileName;
+            Config.Save();
+            LoadJavaList(true);
+        }
+
+        private void JavaOpenFolder_Click(object sender, RoutedEventArgs e)
+        {
+            if (SetJavaList.SelectedItem is JavaInfo java && File.Exists(java.Path))
+                Process.Start("explorer.exe", "/select,\"" + java.Path + "\"");
+        }
         private async void SaveSettings_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -1282,7 +1379,7 @@ namespace YCL
                 var s = Config.Current;
                 s.McDir = SetMcDir.Text.Trim();
                 s.JavaPath = SetJava.Text.Trim();
-                s.MemoryMB = int.TryParse(SetMemory.Text.Trim(), out var mem) ? Math.Max(512, mem) : 2048;
+                s.MemoryMB = Math.Max(512, (int)SetMemorySlider.Value);
                 s.MsClientId = SetMsClient.Text.Trim();
                 s.DownloadSource = SetSource.SelectedIndex == 1 ? "official" : "bmclapi";
                 s.GcMode = Math.Max(0, SetGc.SelectedIndex);

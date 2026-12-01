@@ -391,5 +391,14 @@
                              Value="{Binding Progress}" Margin="0,8,0,0" Height="4" />
             </Grid>
         </DataTemplate>
+        <!-- Java 列表行 -->
+        <DataTemplate x:Key="JavaRow">
+            <StackPanel>
+                <TextBlock FontSize="12.5">
+                    <Run Text="Java " /><Run Text="{Binding Version, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding Major, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding ArchText, Mode=OneWay}" />
+                </TextBlock>
+                <TextBlock Text="{Binding Path}" FontSize="11" Foreground="{StaticResource Ink2}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </DataTemplate>
     </Application.Resources>
 </Application>
