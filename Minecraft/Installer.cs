@@ -52,7 +52,7 @@ namespace YCL.Minecraft
                                                    || (l.NativesClassifier != null && !string.IsNullOrEmpty(l.Url))).ToList();
             progress?.Report(new InstallProgress { Stage = "下载依赖库", Percent = 0.25, Detail = $"{libs.Count} 个文件" });
             await Downloader.DownloadManyAsync(libs.Select(l => (l.Url, Paths.Libraries + l.Path.Replace('/', '\\'), l.Sha1, l.Size)),
-                8, new Progress<double>(p => progress?.Report(new InstallProgress { Stage = "下载依赖库", Percent = 0.25 + p * 0.15 })), ct)
+                Math.Max(1, Config.Current.DownloadThreads), new Progress<double>(p => progress?.Report(new InstallProgress { Stage = "下载依赖库", Percent = 0.25 + p * 0.15 })), ct)
                 .ConfigureAwait(false);
 
             // 资源索引
@@ -76,7 +76,7 @@ namespace YCL.Minecraft
                     files.Add((url, path, hash, (long?)obj.Value["size"] ?? -1));
                 }
                 progress?.Report(new InstallProgress { Stage = "下载游戏资源", Percent = 0.45, Detail = $"{files.Count} 个文件" });
-                await Downloader.DownloadManyAsync(files, 16,
+                await Downloader.DownloadManyAsync(files, Math.Max(1, Config.Current.DownloadThreads * 2),
                     new Progress<double>(p => progress?.Report(new InstallProgress { Stage = "下载游戏资源", Percent = 0.45 + p * 0.50 })), ct)
                     .ConfigureAwait(false);
             }

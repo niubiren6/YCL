@@ -31,10 +31,10 @@ namespace YCL.Minecraft
             if (File.Exists(version.JarPath)) classPath.Add(version.JarPath);
             if (classPath.Count == 0) throw new Exception("这个版本缺少库文件或 jar，可能没有安装完整。");
 
-            // 版本目录里有 mods 时视为独立实例（类似 PCL 的版本隔离）
-            var gameDir = Directory.Exists(System.IO.Path.Combine(version.Folder, "mods"))
-                ? version.Folder.TrimEnd('\\')
-                : Paths.McDir.TrimEnd('\\');
+            // 版本隔离：0 自动（有 mods 即隔离），1 关闭，2 强制开启
+            var isolate = Config.Current.IsolateMode == 2
+                          || (Config.Current.IsolateMode == 0 && Directory.Exists(System.IO.Path.Combine(version.Folder, "mods")));
+            var gameDir = isolate ? version.Folder.TrimEnd('\\') : Paths.McDir.TrimEnd('\\');
 
             var placeholders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -78,8 +78,37 @@ namespace YCL.Minecraft
                 "-Xmx" + memory + "M",
                 "-Dfile.encoding=UTF-8",
                 "-Dstdout.encoding=UTF-8",
-                "-Dstderr.encoding=UTF-8"
+                "-Dstderr.encoding=UTF-8",
+                "-Dlog4j2.formatMsgNoLookups=true",
+                "-XX:-OmitStackTraceInFastThrow"
             };
+
+            // GC 策略（参考 PCL 的调优参数）
+            var javaMajor = java.Major > 0 ? java.Major : 8;
+            if (Config.Current.GcMode == 1)
+            {
+                result.AddRange(new[]
+                {
+                    "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled", "-XX:MaxGCPauseMillis=200",
+                    "-XX:+UnlockExperimentalVMOptions", "-XX:+DisableExplicitGC", "-XX:+AlwaysPreTouch",
+                    "-XX:G1NewSizePercent=20", "-XX:G1MaxNewSizePercent=40", "-XX:G1HeapRegionSize=8M",
+                    "-XX:G1ReservePercent=15", "-XX:G1HeapWastePercent=5", "-XX:G1MixedGCCountTarget=4",
+                    "-XX:InitiatingHeapOccupancyPercent=15", "-XX:G1MixedGCLiveThresholdPercent=90",
+                    "-XX:G1RSetUpdatingPauseTimePercent=5", "-XX:SurvivorRatio=32", "-XX:MaxTenuringThreshold=1"
+                });
+            }
+            else if (Config.Current.GcMode == 2 && javaMajor >= 15)
+            {
+                result.Add("-XX:+UseZGC");
+                if (javaMajor >= 21) result.Add("-XX:+ZGenerational");
+            }
+
+            // 用户自定义 JVM 参数（全局 + 该版本）
+            var customArgs = new List<string>();
+            customArgs.AddRange(SplitArgs(Config.Current.JvmArgs));
+            if (Config.Current.InstanceJvmArgs.TryGetValue(version.Id, out var instanceArgs))
+                customArgs.AddRange(SplitArgs(instanceArgs));
+            result.AddRange(customArgs.Where(a => !string.IsNullOrWhiteSpace(a)));
             if (jvmArgs.Count == 0)
             {
                 result.Add("-Djava.library.path=" + nativesDir);
@@ -97,6 +126,14 @@ namespace YCL.Minecraft
                 var logPath = Paths.Assets + "log_configs\\" + (string)logConfig;
                 if (File.Exists(logPath)) result.Add("-Dlog4j.configurationFile=" + logPath);
             }
+
+            // 窗口尺寸 / 全屏
+            if (!gameArgs.Any(a => a.StartsWith("--width", StringComparison.OrdinalIgnoreCase)))
+                gameArgs.AddRange(new[] { "--width", Math.Max(320, Config.Current.WindowWidth).ToString() });
+            if (!gameArgs.Any(a => a.StartsWith("--height", StringComparison.OrdinalIgnoreCase)))
+                gameArgs.AddRange(new[] { "--height", Math.Max(240, Config.Current.WindowHeight).ToString() });
+            if (Config.Current.Fullscreen && !gameArgs.Any(a => a.StartsWith("--fullscreen", StringComparison.OrdinalIgnoreCase)))
+                gameArgs.Add("--fullscreen");
 
             result.Add(string.IsNullOrEmpty(version.MainClass) ? "net.minecraft.client.main.Main" : version.MainClass);
             result.AddRange(gameArgs);

@@ -215,6 +215,8 @@
                             <TextBox x:Name="SetupMemory" />
                             <TextBlock Text="Java 路径（留空使用全局设置）" Margin="0,12,0,6" Foreground="{StaticResource Ink2}" FontSize="12.5" />
                             <TextBox x:Name="SetupJava" />
+                            <TextBlock Text="该版本 JVM 参数（留空使用全局设置）" Margin="0,12,0,6" Foreground="{StaticResource Ink2}" FontSize="12.5" />
+                            <TextBox x:Name="SetupJvm" />
                             <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                                 <Button Content="保存" Style="{StaticResource PrimaryButton}" Click="SaveVersionSetup_Click" />
                                 <TextBlock x:Name="SetupHint" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{StaticResource Ink2}" />
@@ -433,7 +435,8 @@
                 <!-- 设置页 -->
                 <Grid x:Name="PageSettings" Visibility="Collapsed">
                     <Border Background="{StaticResource Card}" CornerRadius="14" Padding="24">
-                        <StackPanel>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
                             <TextBlock Text="设置" FontSize="20" FontWeight="SemiBold" />
                             <TextBlock Text=".minecraft 路径（留空使用 %APPDATA%\.minecraft）" Margin="0,20,0,6" Foreground="{StaticResource Ink2}" />
                             <TextBox x:Name="SetMcDir" />
@@ -445,11 +448,60 @@
                             <ComboBox x:Name="SetSource" Width="220" HorizontalAlignment="Left" />
                             <TextBlock Text="微软登录 ClientId（Azure 应用的应用程序 ID）" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
                             <TextBox x:Name="SetMsClient" />
+                            <Grid Margin="0,14,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="下载线程数" Foreground="{StaticResource Ink2}" Margin="0,0,0,6" />
+                                    <TextBox x:Name="SetThreads" Width="110" HorizontalAlignment="Left" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="GC 策略" Foreground="{StaticResource Ink2}" Margin="0,0,0,6" />
+                                    <ComboBox x:Name="SetGc" Width="150" HorizontalAlignment="Left" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="4">
+                                    <TextBlock Text="版本隔离" Foreground="{StaticResource Ink2}" Margin="0,0,0,6" />
+                                    <ComboBox x:Name="SetIsolate" Width="150" HorizontalAlignment="Left" />
+                                </StackPanel>
+                                <StackPanel Grid.Row="1" Grid.ColumnSpan="5" Margin="0,12,0,0">
+                                    <TextBlock Text="JVM 参数（空格分隔，追加到启动命令）" Foreground="{StaticResource Ink2}" Margin="0,0,0,6" />
+                                    <TextBox x:Name="SetJvm" />
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="10" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="窗口宽" Foreground="{StaticResource Ink2}" Margin="0,0,0,6" />
+                                    <TextBox x:Name="SetWinW" Width="90" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="窗口高" Foreground="{StaticResource Ink2}" Margin="0,0,0,6" />
+                                    <TextBox x:Name="SetWinH" Width="90" />
+                                </StackPanel>
+                                <CheckBox x:Name="SetFullscreen" Grid.Column="4" Content="启动时全屏" VerticalAlignment="Bottom" Margin="0,0,0,4" />
+                            </Grid>
                             <StackPanel Orientation="Horizontal" Margin="0,22,0,0">
                                 <Button Content="保存" Style="{StaticResource PrimaryButton}" Click="SaveSettings_Click" />
                                 <TextBlock x:Name="SaveHint" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{StaticResource Ink2}" />
                             </StackPanel>
-                        </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
                     </Border>
                 </Grid>
             </Grid>

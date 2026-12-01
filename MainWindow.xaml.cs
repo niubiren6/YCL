@@ -240,6 +240,8 @@ namespace YCL
                 ? mem.ToString() : "";
             SetupJava.Text = _currentVersion != null && Config.Current.InstanceJava.TryGetValue(_currentVersion.Id, out var java)
                 ? java : "";
+            SetupJvm.Text = _currentVersion != null && Config.Current.InstanceJvmArgs.TryGetValue(_currentVersion.Id, out var jvm)
+                ? jvm : "";
             SetupHint.Text = "";
             LoadMods();
         }
@@ -256,6 +258,10 @@ namespace YCL
             var java = SetupJava.Text.Trim();
             if (java.Length > 0) Config.Current.InstanceJava[id] = java;
             else Config.Current.InstanceJava.Remove(id);
+
+            var jvm = SetupJvm.Text.Trim();
+            if (jvm.Length > 0) Config.Current.InstanceJvmArgs[id] = jvm;
+            else Config.Current.InstanceJvmArgs.Remove(id);
 
             Config.Save();
             SetupHint.Text = "已保存";
@@ -1133,6 +1139,15 @@ namespace YCL
             SetMsClient.Text = s.MsClientId;
             SetSource.ItemsSource = SourceNames;
             SetSource.SelectedIndex = string.Equals(s.DownloadSource, "official", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            SetGc.ItemsSource = new[] { "默认（不指定）", "G1GC（推荐）", "ZGC" };
+            SetGc.SelectedIndex = Math.Max(0, Math.Min(2, s.GcMode));
+            SetIsolate.ItemsSource = new[] { "自动（有 mods 即隔离）", "关闭隔离", "强制隔离" };
+            SetIsolate.SelectedIndex = Math.Max(0, Math.Min(2, s.IsolateMode));
+            SetThreads.Text = Math.Max(1, s.DownloadThreads).ToString();
+            SetJvm.Text = s.JvmArgs ?? "";
+            SetWinW.Text = s.WindowWidth.ToString();
+            SetWinH.Text = s.WindowHeight.ToString();
+            SetFullscreen.IsChecked = s.Fullscreen;
         }
 
         private async void SaveSettings_Click(object sender, RoutedEventArgs e)
@@ -1145,6 +1160,13 @@ namespace YCL
                 s.MemoryMB = int.TryParse(SetMemory.Text.Trim(), out var mem) ? Math.Max(512, mem) : 2048;
                 s.MsClientId = SetMsClient.Text.Trim();
                 s.DownloadSource = SetSource.SelectedIndex == 1 ? "official" : "bmclapi";
+                s.GcMode = Math.Max(0, SetGc.SelectedIndex);
+                s.IsolateMode = Math.Max(0, SetIsolate.SelectedIndex);
+                s.DownloadThreads = int.TryParse(SetThreads.Text.Trim(), out var threads) ? Math.Max(1, Math.Min(64, threads)) : 8;
+                s.JvmArgs = SetJvm.Text.Trim();
+                s.WindowWidth = int.TryParse(SetWinW.Text.Trim(), out var w) ? Math.Max(320, w) : 854;
+                s.WindowHeight = int.TryParse(SetWinH.Text.Trim(), out var h) ? Math.Max(240, h) : 480;
+                s.Fullscreen = SetFullscreen.IsChecked == true;
                 Config.Save();
                 await Task.Run(() => JavaFinder.Scan(true));
                 await RefreshInstalledAsync();

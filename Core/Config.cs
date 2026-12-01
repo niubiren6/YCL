@@ -36,6 +36,22 @@ namespace YCL.Core
         public Dictionary<string, int> InstanceMemory { get; set; } = new Dictionary<string, int>();
         /// <summary>版本独立 Java 路径。</summary>
         public Dictionary<string, string> InstanceJava { get; set; } = new Dictionary<string, string>();
+        /// <summary>版本独立 JVM 参数（追加在全局参数之后）。</summary>
+        public Dictionary<string, string> InstanceJvmArgs { get; set; } = new Dictionary<string, string>();
+        /// <summary>全局 JVM 参数。</summary>
+        public string JvmArgs { get; set; } = "";
+        /// <summary>GC 策略：0 默认，1 G1GC（推荐），2 ZGC。</summary>
+        public int GcMode { get; set; } = 1;
+        /// <summary>下载并发线程数。</summary>
+        public int DownloadThreads { get; set; } = 8;
+        /// <summary>游戏窗口宽度。</summary>
+        public int WindowWidth { get; set; } = 854;
+        /// <summary>游戏窗口高度。</summary>
+        public int WindowHeight { get; set; } = 480;
+        /// <summary>启动时全屏。</summary>
+        public bool Fullscreen { get; set; }
+        /// <summary>版本隔离：0 自动（有 mods 即隔离），1 关闭，2 强制开启。</summary>
+        public int IsolateMode { get; set; } = 0;
         public List<Account> Accounts { get; set; } = new List<Account>();
     }
 
