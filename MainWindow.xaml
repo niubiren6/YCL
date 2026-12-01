@@ -42,12 +42,8 @@
             <Grid Grid.Row="1" Margin="16">
                 <!-- 启动页 -->
                 <Grid x:Name="PageLaunch">
-                    <Grid.RowDefinitions>
-                        <RowDefinition />
-                        <RowDefinition Height="132" />
-                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="360" />
+                        <ColumnDefinition Width="380" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
@@ -60,41 +56,40 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <StackPanel>
-                                <TextBlock Text="账号" FontSize="15" FontWeight="SemiBold" />
-                                <Grid Margin="0,10,0,0">
+
+                            <StackPanel HorizontalAlignment="Center">
+                                <Border Width="72" Height="72" CornerRadius="12" Background="#F2F2F7" ClipToBounds="True" HorizontalAlignment="Center">
+                                    <Grid>
+                                        <Path Data="M12,3 A5,5 0 1 0 12,13 A5,5 0 1 0 12,3 M4,21 C4,16 8,14 12,14 C16,14 20,16 20,21 Z"
+                                              Stroke="#C7C7CC" StrokeThickness="1.2" Stretch="Uniform" Width="36" Height="36"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Image x:Name="AvatarImage" Stretch="Fill" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                    </Grid>
+                                </Border>
+                                <TextBlock x:Name="AvatarName" Text="Steve" FontSize="15" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" Margin="0,10,0,0" TextTrimming="CharacterEllipsis" MaxWidth="240" />
+                                <TextBlock x:Name="AvatarSub" Text="离线" FontSize="11" Foreground="{StaticResource Ink2}"
+                                           HorizontalAlignment="Center" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" MaxWidth="240" />
+
+                                <Grid Margin="0,12,0,0" Width="230">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition />
                                         <ColumnDefinition Width="8" />
                                         <ColumnDefinition />
                                     </Grid.ColumnDefinitions>
-                                    <Button x:Name="TabMs" Content="正版" Height="36" Style="{StaticResource TabButton}" Click="TabMs_Click" />
-                                    <Button x:Name="TabOffline" Grid.Column="2" Content="离线" Height="36" Style="{StaticResource TabButton}" Click="TabOffline_Click" />
+                                    <Button x:Name="TabMs" Content="正版" Height="34" Style="{StaticResource TabButton}" Click="TabMs_Click" />
+                                    <Button x:Name="TabOffline" Grid.Column="2" Content="离线" Height="34" Style="{StaticResource TabButton}" Click="TabOffline_Click" />
                                 </Grid>
 
-                                <StackPanel x:Name="MsPanel" Margin="0,12,0,0" HorizontalAlignment="Center" Visibility="Collapsed">
-                                    <Border Width="64" Height="64" CornerRadius="12" Background="#F2F2F7" ClipToBounds="True" HorizontalAlignment="Center">
-                                        <Grid>
-                                            <Path Data="M12,3 A5,5 0 1 0 12,13 A5,5 0 1 0 12,3 M4,21 C4,16 8,14 12,14 C16,14 20,16 20,21 Z"
-                                                  Stroke="#C7C7CC" StrokeThickness="1.2" Stretch="Uniform" Width="36" Height="36"
-                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                            <Image x:Name="MsAvatar" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="NearestNeighbor" />
-                                        </Grid>
-                                    </Border>
-                                    <TextBlock x:Name="MsName" Text="未登录" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,10,0,0" TextTrimming="CharacterEllipsis" MaxWidth="200" />
-                                    <TextBlock x:Name="MsUuid" Text="" FontSize="11" Foreground="{StaticResource Ink2}" HorizontalAlignment="Center" MaxWidth="200" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                <StackPanel x:Name="MsPanel" Margin="0,10,0,0" Visibility="Collapsed">
                                     <Button x:Name="MsAction" Content="登录" Style="{StaticResource GhostButton}" Click="MsAction_Click"
-                                            HorizontalAlignment="Center" Margin="0,10,0,0" Padding="14,5" />
+                                            HorizontalAlignment="Center" Padding="16,5" />
                                 </StackPanel>
 
-                                <StackPanel x:Name="OfflinePanel" Margin="0,12,0,0" HorizontalAlignment="Center">
-                                    <Border Width="64" Height="64" CornerRadius="12" Background="#F7F7F9" ClipToBounds="True" HorizontalAlignment="Center">
-                                        <Image x:Name="OfflineAvatar" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="NearestNeighbor" />
-                                    </Border>
-                                    <TextBlock Text="离线玩家名" FontSize="11.5" Foreground="{StaticResource Ink2}" HorizontalAlignment="Center" Margin="0,10,0,0" />
-                                    <TextBox x:Name="OfflineName" Width="160" Margin="0,4,0,0" />
+                                <StackPanel x:Name="OfflinePanel" Margin="0,10,0,0">
+                                    <TextBox x:Name="OfflineName" Width="170" HorizontalAlignment="Center" />
                                     <Button Content="离线登录" Style="{StaticResource GhostButton}" Click="OfflineLogin_Click"
-                                            HorizontalAlignment="Center" Margin="0,8,0,0" Padding="14,5" />
+                                            HorizontalAlignment="Center" Margin="0,8,0,0" Padding="16,5" />
                                 </StackPanel>
                             </StackPanel>
 
@@ -105,8 +100,8 @@
                                 </StackPanel>
                             </Border>
 
-                            <StackPanel Grid.Row="3">
-                                <Button x:Name="LaunchButton" Height="54" Padding="0,4" Style="{StaticResource PrimaryButton}" Click="Launch_Click">
+                            <StackPanel Grid.Row="3" Margin="0,10,0,0">
+                                <Button x:Name="LaunchButton" Height="52" Padding="0,4" Style="{StaticResource PrimaryButton}" Click="Launch_Click">
                                     <StackPanel>
                                         <TextBlock x:Name="LaunchMainText" Text="启动游戏" FontSize="15" FontWeight="SemiBold"
                                                    HorizontalAlignment="Center" Foreground="White" />
@@ -127,51 +122,57 @@
                         </Grid>
                     </Border>
 
-                    <!-- 右：版本信息 -->
-                    <Border Grid.Column="1" Background="{StaticResource Card}" CornerRadius="14" Padding="22">
-                        <StackPanel>
-                            <TextBlock Text="当前版本信息" FontSize="15" FontWeight="SemiBold" />
-                            <Grid Margin="0,16,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="90" />
-                                    <ColumnDefinition />
-                                </Grid.ColumnDefinitions>
+                    <!-- 右：版本信息 + 右下角日志 -->
+                    <Grid Grid.Column="1">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="210" />
+                        </Grid.RowDefinitions>
+
+                        <Border Background="{StaticResource Card}" CornerRadius="14" Padding="22">
+                            <StackPanel>
+                                <TextBlock Text="当前版本信息" FontSize="15" FontWeight="SemiBold" />
+                                <Grid Margin="0,16,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="90" />
+                                        <ColumnDefinition />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="版本号" Foreground="{StaticResource Ink2}" />
+                                    <TextBlock x:Name="InfoId" Grid.Column="1" Text="-" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="1" Text="类型" Foreground="{StaticResource Ink2}" Margin="0,10,0,0" />
+                                    <TextBlock x:Name="InfoType" Grid.Row="1" Grid.Column="1" Text="-" Margin="0,10,0,0" />
+                                    <TextBlock Grid.Row="2" Text="加载器" Foreground="{StaticResource Ink2}" Margin="0,10,0,0" />
+                                    <TextBlock x:Name="InfoLoader" Grid.Row="2" Grid.Column="1" Text="-" Margin="0,10,0,0" />
+                                    <TextBlock Grid.Row="3" Text="目录" Foreground="{StaticResource Ink2}" Margin="0,10,0,0" />
+                                    <TextBlock x:Name="InfoPath" Grid.Row="3" Grid.Column="1" Text="-" Margin="0,10,0,0" TextWrapping="Wrap" />
+                                </Grid>
+                                <TextBlock x:Name="InfoMods" Text="" Foreground="{StaticResource Ink2}" Margin="0,16,0,0" />
+                                <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
+                                    <Button Content="打开版本文件夹" Style="{StaticResource GhostButton}" Click="OpenVersionFolder_Click" />
+                                    <Button Content="版本设置" Style="{StaticResource GhostButton}" Click="VersionSetup_Click" Margin="8,0,0,0" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Row="1" Background="{StaticResource Card}" CornerRadius="14" Padding="14,10" Margin="0,12,0,0">
+                            <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition />
                                 </Grid.RowDefinitions>
-                                <TextBlock Text="版本号" Foreground="{StaticResource Ink2}" />
-                                <TextBlock x:Name="InfoId" Grid.Column="1" Text="-" TextWrapping="Wrap" />
-                                <TextBlock Grid.Row="1" Text="类型" Foreground="{StaticResource Ink2}" Margin="0,10,0,0" />
-                                <TextBlock x:Name="InfoType" Grid.Row="1" Grid.Column="1" Text="-" Margin="0,10,0,0" />
-                                <TextBlock Grid.Row="2" Text="加载器" Foreground="{StaticResource Ink2}" Margin="0,10,0,0" />
-                                <TextBlock x:Name="InfoLoader" Grid.Row="2" Grid.Column="1" Text="-" Margin="0,10,0,0" />
-                                <TextBlock Grid.Row="3" Text="目录" Foreground="{StaticResource Ink2}" Margin="0,10,0,0" />
-                                <TextBlock x:Name="InfoPath" Grid.Row="3" Grid.Column="1" Text="-" Margin="0,10,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="日志" FontSize="13" FontWeight="SemiBold" />
+                                <TextBox x:Name="LogBox" Grid.Row="1" Margin="0,6,0,0" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                         FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" Background="#FAFAFB" />
                             </Grid>
-                            <TextBlock x:Name="InfoMods" Text="" Foreground="{StaticResource Ink2}" Margin="0,16,0,0" />
-                            <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
-                                <Button Content="打开版本文件夹" Style="{StaticResource GhostButton}" Click="OpenVersionFolder_Click" />
-                                <Button Content="版本设置" Style="{StaticResource GhostButton}" Click="VersionSetup_Click" Margin="8,0,0,0" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- 底部日志 -->
-                    <Border Grid.Row="1" Grid.ColumnSpan="2" Background="{StaticResource Card}" CornerRadius="14" Padding="14,10" Margin="0,12,0,0">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition />
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="日志" FontSize="13" FontWeight="SemiBold" />
-                            <TextBox x:Name="LogBox" Grid.Row="1" Margin="0,6,0,0" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
-                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                     FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" Background="#FAFAFB" />
-                        </Grid>
-                    </Border>
+                        </Border>
+                    </Grid>
                 </Grid>
                 <!-- 版本选择 -->
                 <Grid x:Name="PageVersionSelect" Visibility="Collapsed">

@@ -370,30 +370,35 @@ namespace YCL
         private void UpdateAccountUi()
         {
             var isMs = _account != null && _account.IsMs;
-            MsName.Text = isMs ? _account.Name : "未登录";
-            MsUuid.Text = isMs ? _account.Uuid : "";
-            MsAction.Content = isMs ? "退出登录" : "登录";
-            if (isMs) LoadMsAvatar(_account.Uuid);
-            else MsAvatar.Source = null;
-
-            // 离线头像：用自带的 Steve / Alex 默认皮肤裁头
-            var offlineUuid = _account != null && !_account.IsMs ? _account.Uuid : null;
-            OfflineAvatar.Source = SkinService.DefaultHead(offlineUuid ?? "", 72);
+            if (isMs)
+            {
+                AvatarName.Text = _account.Name;
+                AvatarSub.Text = "微软账号 · " + _account.Uuid;
+                MsAction.Content = "退出登录";
+                LoadMsAvatar(_account.Uuid);
+            }
+            else
+            {
+                AvatarName.Text = string.IsNullOrWhiteSpace(OfflineName.Text) ? "Steve" : OfflineName.Text.Trim();
+                AvatarSub.Text = "离线账号";
+                MsAction.Content = "登录";
+                AvatarImage.Source = SkinService.DefaultHead(_account?.Uuid ?? "", 108);
+            }
         }
 
         private void LoadMsAvatar(string uuid)
         {
             if (string.IsNullOrEmpty(uuid))
             {
-                MsAvatar.Source = null;
+                AvatarImage.Source = null;
                 return;
             }
             Task.Run(async () =>
             {
-                var head = await SkinService.MicrosoftHeadAsync(uuid, 72);
+                var head = await SkinService.MicrosoftHeadAsync(uuid, 108);
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (head != null) MsAvatar.Source = head;
+                    if (head != null) AvatarImage.Source = head;
                 }));
             });
         }

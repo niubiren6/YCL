@@ -104,8 +104,8 @@ namespace YCL.Minecraft
             }
         }
 
-        /// <summary>把皮肤文件的头部（含帽子层）渲染成头像。</summary>
-        public static ImageSource RenderHead(string skinFile, int size = 64)
+        /// <summary>把皮肤文件的头部（含帽子层）渲染成像素级清晰的头像。</summary>
+        public static ImageSource RenderHead(string skinFile, int pixels = 108)
         {
             if (string.IsNullOrEmpty(skinFile) || !File.Exists(skinFile)) return null;
             try
@@ -116,7 +116,7 @@ namespace YCL.Minecraft
                 skin.UriSource = new Uri(skinFile, UriKind.Absolute);
                 skin.EndInit();
                 skin.Freeze();
-                return RenderHeadFrom(skin, size);
+                return RenderHeadFrom(skin, pixels);
             }
             catch
             {
@@ -124,25 +124,66 @@ namespace YCL.Minecraft
             }
         }
 
-        public static ImageSource RenderHeadFrom(BitmapSource skin, int size = 64)
+        /// <summary>
+        /// 逐像素放大 8×8 的头部贴图（近邻采样，不插值），再叠加 (40,8) 的帽子层。
+        /// 这样在任何 DPI 下都是清晰的像素块，而不是模糊插值。
+        /// </summary>
+        public static ImageSource RenderHeadFrom(BitmapSource skin, int pixels = 108)
         {
             if (skin == null || skin.PixelWidth < 48) return null;
             try
             {
-                var visual = new DrawingVisual();
-                RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
-                using (var dc = visual.RenderOpen())
+                var source = skin.Format == PixelFormats.Bgra32
+                    ? skin
+                    : new FormatConvertedBitmap(skin, PixelFormats.Bgra32, null, 0);
+
+                const int region = 8;
+                var basePixels = new byte[region * region * 4];
+                var overlayPixels = new byte[region * region * 4];
+                source.CopyPixels(new Int32Rect(8, 8, region, region), basePixels, region * 4, 0);
+                try { source.CopyPixels(new Int32Rect(40, 8, region, region), overlayPixels, region * 4, 0); }
+                catch { Array.Clear(overlayPixels, 0, overlayPixels.Length); }
+
+                var stride = pixels * 4;
+                var buffer = new byte[stride * pixels];
+                for (var y = 0; y < pixels; y++)
                 {
-                    dc.DrawImage(new CroppedBitmap(skin, new Int32Rect(8, 8, 8, 8)), new Rect(0, 0, size, size));
-                    try
+                    var sy = y * region / pixels;
+                    for (var x = 0; x < pixels; x++)
                     {
-                        // 帽子 / 叠层，带透明像素会自动混合
-                        dc.DrawImage(new CroppedBitmap(skin, new Int32Rect(40, 8, 8, 8)), new Rect(0, 0, size, size));
+                        var sx = x * region / pixels;
+                        var si = (sy * region + sx) * 4;
+                        var di = y * stride + x * 4;
+
+                        var b = basePixels[si];
+                        var g = basePixels[si + 1];
+                        var r = basePixels[si + 2];
+                        var a = (byte)255;
+
+                        var oa = overlayPixels[si + 3];
+                        if (oa == 255)
+                        {
+                            b = overlayPixels[si];
+                            g = overlayPixels[si + 1];
+                            r = overlayPixels[si + 2];
+                        }
+                        else if (oa > 0)
+                        {
+                            var alpha = oa / 255f;
+                            b = (byte)(overlayPixels[si] * alpha + b * (1 - alpha));
+                            g = (byte)(overlayPixels[si + 1] * alpha + g * (1 - alpha));
+                            r = (byte)(overlayPixels[si + 2] * alpha + r * (1 - alpha));
+                        }
+
+                        buffer[di] = b;
+                        buffer[di + 1] = g;
+                        buffer[di + 2] = r;
+                        buffer[di + 3] = a;
                     }
-                    catch { }
                 }
-                var bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
-                bitmap.Render(visual);
+
+                var bitmap = new WriteableBitmap(pixels, pixels, 144, 144, PixelFormats.Bgra32, null);
+                bitmap.WritePixels(new Int32Rect(0, 0, pixels, pixels), buffer, stride, 0);
                 bitmap.Freeze();
                 return bitmap;
             }
@@ -150,6 +191,5 @@ namespace YCL.Minecraft
             {
                 return null;
             }
-        }
-    }
+        }    }
 }
