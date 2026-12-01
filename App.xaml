@@ -331,5 +331,25 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- 本地 Mod 行 -->
+        <DataTemplate x:Key="ModRow">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border Width="30" Height="30" CornerRadius="7" Background="#F2F2F7" ClipToBounds="True">
+                    <Path Data="M12,2 L22,7 L22,17 L12,22 L2,17 L2,7 Z M12,2 L12,12 M12,12 L22,7 M12,12 L2,7"
+                          Stroke="#AEAEB2" StrokeThickness="1.2" Width="16" Height="16" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding SizeText}" FontSize="11" Foreground="{StaticResource Ink2}" Margin="0,1,0,0" />
+                </StackPanel>
+                <TextBlock Grid.Column="2" Text="{Binding StateText}" FontSize="11.5" Foreground="{StaticResource Ink2}" VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
     </Application.Resources>
 </Application>

@@ -2,13 +2,14 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="YCL" Height="680" Width="1060" MinHeight="580" MinWidth="920"
-        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        WindowStyle="None" Background="{StaticResource Bg}"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResize">
-    <Border CornerRadius="14" Background="{StaticResource Bg}" BorderBrush="#E0E0E5" BorderThickness="1"
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+    <Border Background="{StaticResource Bg}" BorderBrush="#E0E0E5" BorderThickness="1"
             TextElement.Foreground="{StaticResource Ink}">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="24" ShadowDepth="0" Opacity="0.18" Color="#000000" />
-        </Border.Effect>
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="48" />
@@ -16,7 +17,7 @@
             </Grid.RowDefinitions>
 
             <!-- 顶部栏 -->
-            <Border Grid.Row="0" Background="{StaticResource BarBg}" CornerRadius="14,14,0,0" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+            <Border Grid.Row="0" Background="{StaticResource BarBg}" MouseLeftButtonDown="Header_MouseLeftButtonDown">
                 <Grid Margin="16,0,10,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -29,6 +30,7 @@
                         <Button x:Name="NavLaunch" Content="启动" Style="{StaticResource BarButton}" Click="NavLaunch_Click" />
                         <Button x:Name="NavDownload" Content="下载" Style="{StaticResource BarButton}" Click="NavDownload_Click" Margin="4,0,0,0" />
                         <Button x:Name="NavSettings" Content="设置" Style="{StaticResource BarButton}" Click="NavSettings_Click" Margin="4,0,0,0" />
+                        <Button x:Name="NavMods" Content="Mod" Style="{StaticResource BarButton}" Click="NavMods_Click" Margin="4,0,0,0" />
                     </StackPanel>
                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Content="—" Style="{StaticResource BarButton}" Click="Min_Click" Width="40" />
@@ -264,6 +266,56 @@
                             </Grid>
                         </Grid>
                     </Grid>
+                </Grid>
+
+                <!-- Mod 管理 -->
+                <Grid x:Name="PageMods" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="320" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Background="{StaticResource Card}" CornerRadius="14" Padding="16" Margin="0,0,12,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="选择版本" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <ListBox x:Name="ModVersionList" Grid.Row="1" Background="Transparent" BorderThickness="0"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ItemTemplate="{StaticResource VersionCard}"
+                                     ItemContainerStyle="{StaticResource CardListItem}"
+                                     SelectionChanged="ModVersionList_SelectionChanged" />
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Column="1" Background="{StaticResource Card}" CornerRadius="14" Padding="16">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition />
+                            </Grid.RowDefinitions>
+                            <StackPanel>
+                                <TextBlock x:Name="ModsPathText" Text="mods 目录：" FontSize="12.5" Foreground="{StaticResource Ink2}" TextTrimming="CharacterEllipsis" />
+                                <StackPanel Orientation="Horizontal" Margin="0,10,0,6">
+                                    <Button Content="启用所选" Style="{StaticResource GhostButton}" Click="ModEnable_Click" />
+                                    <Button Content="禁用所选" Style="{StaticResource GhostButton}" Click="ModDisable_Click" Margin="8,0,0,0" />
+                                    <Button Content="删除所选" Style="{StaticResource GhostButton}" Click="ModDelete_Click" Margin="8,0,0,0" />
+                                    <Button Content="打开文件夹" Style="{StaticResource GhostButton}" Click="ModOpenFolder_Click" Margin="8,0,0,0" />
+                                    <Button Content="刷新" Style="{StaticResource GhostButton}" Click="ModRefresh_Click" Margin="8,0,0,0" />
+                                </StackPanel>
+                                <TextBlock x:Name="ModStatus" Foreground="{StaticResource Ink2}" FontSize="12" />
+                            </StackPanel>
+                            <ListBox x:Name="ModList" Grid.Row="1" Margin="0,10,0,0" Background="Transparent" BorderThickness="0"
+                                     SelectionMode="Extended"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ItemTemplate="{StaticResource ModRow}"
+                                     ItemContainerStyle="{StaticResource CardListItem}" />
+                        </Grid>
+                    </Border>
                 </Grid>
 
                 <!-- 设置页 -->

@@ -34,6 +34,14 @@ namespace YCL.Minecraft
         public string ProjectType { get; set; }
     }
 
+    public class ResourceDependency
+    {
+        public string ProjectId { get; set; }
+        public string VersionId { get; set; }
+        /// <summary>required / optional / incompatible / embedded</summary>
+        public string Type { get; set; }
+    }
+
     public class ResourceVersion
     {
         public string Id { get; set; }
@@ -48,6 +56,7 @@ namespace YCL.Minecraft
         public DateTime Published { get; set; }
         /// <summary>release / beta / alpha</summary>
         public string VersionType { get; set; }
+        public List<ResourceDependency> Dependencies { get; set; } = new List<ResourceDependency>();
         public string Display => $"{VersionNumber}  ({string.Join("/", GameVersions.Take(3))}{(GameVersions.Count > 3 ? "…" : "")}{(Loaders.Count > 0 ? " · " + string.Join("/", Loaders.Where(l => l != "minecraft")) : "")}{(string.IsNullOrEmpty(VersionType) || VersionType == "release" ? "" : " · " + VersionType)})";
     }
 
@@ -129,25 +138,59 @@ namespace YCL.Minecraft
             var list = new List<ResourceVersion>();
             foreach (var v in arr.OfType<JObject>())
             {
-                var files = v["files"] as JArray;
-                if (files == null || files.Count == 0) continue;
-                var file = files.OfType<JObject>().FirstOrDefault(f => (bool?)f["primary"] == true) ?? files.OfType<JObject>().First();
-                list.Add(new ResourceVersion
-                {
-                    Id = (string)v["id"],
-                    Name = (string)v["name"],
-                    VersionNumber = (string)v["version_number"],
-                    GameVersions = (v["game_versions"] as JArray)?.Select(x => (string)x).ToList() ?? new List<string>(),
-                    Loaders = (v["loaders"] as JArray)?.Select(x => (string)x).ToList() ?? new List<string>(),
-                    DownloadUrl = (string)file["url"],
-                    FileName = (string)file["filename"],
-                    Sha1 = (string)file["hashes"]?["sha1"],
-                    Size = (long?)file["size"] ?? -1,
-                    Published = DateTime.TryParse((string)v["date_published"], out var d) ? d : DateTime.MinValue,
-                    VersionType = (string)v["version_type"] ?? "release"
-                });
+                var parsed = ParseVersion(v);
+                if (parsed != null) list.Add(parsed);
             }
             return list.OrderByDescending(v => v.Published).ToList();
+        }
+
+        private static ResourceVersion ParseVersion(JObject v)
+        {
+            var files = v["files"] as JArray;
+            if (files == null || files.Count == 0) return null;
+            var file = files.OfType<JObject>().FirstOrDefault(f => (bool?)f["primary"] == true) ?? files.OfType<JObject>().First();
+            var version = new ResourceVersion
+            {
+                Id = (string)v["id"],
+                Name = (string)v["name"],
+                VersionNumber = (string)v["version_number"],
+                GameVersions = (v["game_versions"] as JArray)?.Select(x => (string)x).ToList() ?? new List<string>(),
+                Loaders = (v["loaders"] as JArray)?.Select(x => (string)x).ToList() ?? new List<string>(),
+                DownloadUrl = (string)file["url"],
+                FileName = (string)file["filename"],
+                Sha1 = (string)file["hashes"]?["sha1"],
+                Size = (long?)file["size"] ?? -1,
+                Published = DateTime.TryParse((string)v["date_published"], out var d) ? d : DateTime.MinValue,
+                VersionType = (string)v["version_type"] ?? "release"
+            };
+            foreach (var dep in (v["dependencies"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                version.Dependencies.Add(new ResourceDependency
+                {
+                    ProjectId = (string)dep["project_id"],
+                    VersionId = (string)dep["version_id"],
+                    Type = (string)dep["dependency_type"] ?? "required"
+                });
+            }
+            return version;
+        }
+
+        public static async Task<ResourceVersion> GetVersionByIdAsync(string versionId, CancellationToken ct = default)
+        {
+            var json = await Downloader.GetJsonAsync($"{Base}/version/{versionId}", ct).ConfigureAwait(false);
+            return ParseVersion(json);
+        }
+
+        /// <summary>取项目最新、且适配指定游戏版本/加载器的版本。</summary>
+        public static async Task<ResourceVersion> GetBestVersionAsync(string projectId, string gameVersion = null,
+            string loader = null, CancellationToken ct = default)
+        {
+            var versions = await GetVersionsAsync(projectId, gameVersion, ct).ConfigureAwait(false);
+            if (versions.Count == 0) return null;
+            var filtered = versions.Where(v =>
+                (string.IsNullOrEmpty(loader) || v.Loaders.Contains(loader))).ToList();
+            if (filtered.Count == 0) filtered = versions;
+            return filtered.FirstOrDefault(v => v.VersionType == "release") ?? filtered.First();
         }
     }
 }

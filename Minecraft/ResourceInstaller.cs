@@ -39,6 +39,58 @@ namespace YCL.Minecraft
             return path;
         }
 
+        /// <summary>下载 Mod 并自动补齐必需依赖。</summary>
+        public static async Task<List<string>> DownloadWithDependenciesAsync(ResourceProject project, ResourceVersion version,
+            IProgress<InstallProgress> progress = null, CancellationToken ct = default)
+        {
+            var saved = new List<string>();
+            var folder = TargetFolder(project.ProjectType);
+            Directory.CreateDirectory(folder);
+
+            progress?.Report(new InstallProgress { Stage = "下载 " + project.Title, Percent = 0 });
+            saved.Add(await DownloadAsync(project, version, Clone(progress, 0, 0.55), ct).ConfigureAwait(false));
+
+            var deps = version.Dependencies?.Where(d => d.Type == "required").ToList() ?? new List<ResourceDependency>();
+            var index = 0;
+            foreach (var dep in deps)
+            {
+                index++;
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    if (string.IsNullOrEmpty(dep.ProjectId)) continue;
+                    ResourceVersion depVersion = null;
+                    if (!string.IsNullOrEmpty(dep.VersionId))
+                        depVersion = await Modrinth.GetVersionByIdAsync(dep.VersionId, ct).ConfigureAwait(false);
+                    if (depVersion == null)
+                    {
+                        var gameVersion = version.GameVersions.FirstOrDefault();
+                        var loader = version.Loaders.FirstOrDefault(l => !string.Equals(l, "minecraft", StringComparison.OrdinalIgnoreCase));
+                        depVersion = await Modrinth.GetBestVersionAsync(dep.ProjectId, gameVersion, loader, ct).ConfigureAwait(false);
+                    }
+                    if (depVersion == null) continue;
+
+                    var depPath = Path.Combine(folder, Sanitize(depVersion.FileName));
+                    if (File.Exists(depPath))
+                    {
+                        Log.Info("依赖已存在，跳过：" + Path.GetFileName(depPath));
+                        continue;
+                    }
+                    progress?.Report(new InstallProgress { Stage = "下载依赖", Percent = 0.55 + 0.4 * index / Math.Max(1, deps.Count), Detail = depVersion.Name });
+                    await Downloader.DownloadAsync(depVersion.DownloadUrl, depPath, depVersion.Sha1, depVersion.Size, null, ct).ConfigureAwait(false);
+                    saved.Add(depPath);
+                    Log.Info("已下载依赖：" + Path.GetFileName(depPath));
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    Log.Warn("依赖下载失败：" + dep.ProjectId + " → " + ex.Message);
+                }
+            }
+
+            progress?.Report(new InstallProgress { Stage = "安装完成", Percent = 1, Detail = $"{saved.Count} 个文件" });
+            return saved;
+        }
+
         /// <summary>安装整合包：装好对应加载器，再把 mods/config 解到新的独立实例目录。</summary>
         public static async Task<string> InstallModpackAsync(ResourceProject project, ResourceVersion version,
             IProgress<InstallProgress> progress = null, CancellationToken ct = default)

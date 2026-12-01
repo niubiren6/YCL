@@ -90,6 +90,7 @@ namespace YCL
             {
                 if (App.AutoPage == "download") ShowPage(PageDownload);
                 else if (App.AutoPage == "settings") ShowPage(PageSettings);
+                else if (App.AutoPage == "mods") NavMods_Click(null, null);
             }
 
             if (!string.IsNullOrEmpty(App.AutoCategory))
@@ -153,11 +154,91 @@ namespace YCL
             PageLaunch.Visibility = page == PageLaunch ? Visibility.Visible : Visibility.Collapsed;
             PageDownload.Visibility = page == PageDownload ? Visibility.Visible : Visibility.Collapsed;
             PageSettings.Visibility = page == PageSettings ? Visibility.Visible : Visibility.Collapsed;
+            PageMods.Visibility = page == PageMods ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void NavLaunch_Click(object sender, RoutedEventArgs e) => ShowPage(PageLaunch);
         private void NavDownload_Click(object sender, RoutedEventArgs e) => ShowPage(PageDownload);
         private void NavSettings_Click(object sender, RoutedEventArgs e) => ShowPage(PageSettings);
+
+        private void NavMods_Click(object sender, RoutedEventArgs e)
+        {
+            ShowPage(PageMods);
+            ModVersionList.ItemsSource = VersionList.ItemsSource;
+            if (ModVersionList.SelectedItem == null) ModVersionList.SelectedItem = VersionList.SelectedItem;
+            else LoadMods();
+        }
+
+        private void ModVersionList_SelectionChanged(object sender, SelectionChangedEventArgs e) => LoadMods();
+
+        private void LoadMods()
+        {
+            try
+            {
+                var item = ModVersionList.SelectedItem as VersionItem;
+                if (item?.Version == null)
+                {
+                    ModStatus.Text = "先在左侧选择一个已安装的版本";
+                    ModList.ItemsSource = null;
+                    return;
+                }
+                var folder = ModService.ModsFolder(item.Version);
+                ModsPathText.Text = "mods 目录：" + folder;
+                var mods = ModService.List(item.Version);
+                ModList.ItemsSource = mods;
+                var enabled = mods.Count(m => m.Enabled);
+                ModStatus.Text = $"{mods.Count} 个文件（启用 {enabled} / 禁用 {mods.Count - enabled}）";
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "加载 Mod 列表失败");
+                ModStatus.Text = "加载失败：" + ex.Message;
+            }
+        }
+
+        private void ModEnable_Click(object sender, RoutedEventArgs e) => ToggleMods(true);
+        private void ModDisable_Click(object sender, RoutedEventArgs e) => ToggleMods(false);
+
+        private void ToggleMods(bool enabled)
+        {
+            var selected = ModList.SelectedItems.OfType<LocalMod>().ToList();
+            if (selected.Count == 0) return;
+            foreach (var mod in selected)
+            {
+                try { ModService.SetEnabled(mod, enabled); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "操作失败", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            }
+            LoadMods();
+        }
+
+        private void ModDelete_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = ModList.SelectedItems.OfType<LocalMod>().ToList();
+            if (selected.Count == 0) return;
+            if (MessageBox.Show(this, $"确定删除选中的 {selected.Count} 个文件？", "删除 Mod",
+                    MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+            foreach (var mod in selected)
+            {
+                try { ModService.Delete(mod); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "删除失败", MessageBoxButton.OK, MessageBoxImage.Error); }
+            }
+            LoadMods();
+        }
+
+        private void ModOpenFolder_Click(object sender, RoutedEventArgs e)
+        {
+            var item = ModVersionList.SelectedItem as VersionItem;
+            if (item?.Version == null) return;
+            var folder = ModService.ModsFolder(item.Version);
+            try
+            {
+                Directory.CreateDirectory(folder);
+                Process.Start("explorer.exe", "\"" + folder + "\"");
+            }
+            catch (Exception ex) { Log.Error(ex, "打开文件夹失败"); }
+        }
+
+        private void ModRefresh_Click(object sender, RoutedEventArgs e) => LoadMods();
 
         // ---------- 账号 ----------
         private void RestoreAccount()
@@ -782,8 +863,8 @@ namespace YCL
                 }
                 else
                 {
-                    var path = await ResourceInstaller.DownloadAsync(_currentProject, version, CreateProgress(ResProgress, ResProgressText, ResLog));
-                    ResHint.Text = "已保存到 " + path;
+                    var files = await ResourceInstaller.DownloadWithDependenciesAsync(_currentProject, version, CreateProgress(ResProgress, ResProgressText, ResLog));
+                    ResHint.Text = files.Count > 1 ? $"已下载 {files.Count} 个文件（含依赖）" : "已下载到 " + files[0];
                 }
             }
             catch (Exception ex)
