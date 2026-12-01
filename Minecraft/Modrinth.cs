@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -9,13 +10,25 @@ using YCL.Core;
 
 namespace YCL.Minecraft
 {
-    public class ResourceProject
+    public class ResourceProject : INotifyPropertyChanged
     {
+        private string _iconUrl;
+        public event PropertyChangedEventHandler PropertyChanged;
+
         public string Id { get; set; }
         public string Slug { get; set; }
         public string Title { get; set; }
         public string Description { get; set; }
-        public string IconUrl { get; set; }
+        /// <summary>图标地址：远程 URL 或本地缓存路径，加载完本地缓存后会替换。</summary>
+        public string IconUrl
+        {
+            get => _iconUrl;
+            set
+            {
+                _iconUrl = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconUrl)));
+            }
+        }
         public string Author { get; set; }
         public long Downloads { get; set; }
         public string ProjectType { get; set; }

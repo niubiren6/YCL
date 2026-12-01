@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Windows.Media.Imaging;
 using YCL.Minecraft;
@@ -13,13 +15,12 @@ namespace YCL.UI
         /// <summary>右侧的小标签，如 "Fabric" / "Forge" / "已安装"。</summary>
         public string Badge { get; set; }
         public BitmapImage Icon { get; set; }
-        /// <summary>没有图标时显示的首字母。</summary>
-        public string Initial => string.IsNullOrEmpty(Id) ? "?" : Id.Substring(0, 1).ToUpperInvariant();
         public McVersion Version { get; set; }
 
         public static VersionItem FromVersion(McVersion v, bool installed)
         {
-            var badge = LoaderOf(v.Id);
+            var loader = LoaderOf(v.Id);
+            var badge = loader;
             if (installed && badge == null) badge = "已安装";
             return new VersionItem
             {
@@ -27,7 +28,7 @@ namespace YCL.UI
                 Type = string.IsNullOrEmpty(v.Type) ? "release" : v.Type,
                 Badge = badge,
                 Version = v,
-                Icon = LoadIcon(v.Id)
+                Icon = ResolveIcon(v.Id, loader, v.Type)
             };
         }
 
@@ -38,13 +39,14 @@ namespace YCL.UI
                 Id = e.Id,
                 Type = e.Type,
                 Badge = LoaderOf(e.Id),
-                Icon = LoadIcon(e.Id)
+                Icon = ResolveIcon(e.Id, LoaderOf(e.Id), e.Type)
             };
         }
 
         private static string LoaderOf(string id)
         {
             if (string.IsNullOrEmpty(id)) return null;
+            if (id.IndexOf("optifabric", StringComparison.OrdinalIgnoreCase) >= 0) return "OptiFabric";
             if (id.IndexOf("fabric", StringComparison.OrdinalIgnoreCase) >= 0) return "Fabric";
             if (id.IndexOf("neoforge", StringComparison.OrdinalIgnoreCase) >= 0) return "NeoForge";
             if (id.IndexOf("forge", StringComparison.OrdinalIgnoreCase) >= 0) return "Forge";
@@ -53,12 +55,50 @@ namespace YCL.UI
             return null;
         }
 
-        private static BitmapImage LoadIcon(string id)
+        /// <summary>优先用从游戏资源里提取的真实图标，其次加载器图标，最后按版本类型选方块图。</summary>
+        private static BitmapImage ResolveIcon(string id, string loader, string type)
         {
+            var extracted = IconService.GetIconPath(id);
+            if (!string.IsNullOrEmpty(extracted)) return LoadFile(extracted);
+            if (!string.IsNullOrEmpty(loader))
+            {
+                var loaderFile = Assets("Blocks\\" + LoaderBlockFile(loader));
+                if (loaderFile != null) return LoadFile(loaderFile);
+            }
+            return LoadFile(Assets("Blocks\\" + TypeBlockFile(type)));
+        }
+
+        private static string LoaderBlockFile(string loader)
+        {
+            switch (loader)
+            {
+                case "Fabric": return "Fabric.png";
+                case "OptiFabric": return "OptiFabric.png";
+                case "Forge": return "Anvil.png";
+                case "NeoForge": return "NeoForge.png";
+                case "Quilt": return "Egg.png";
+                default: return "GoldBlock.png";
+            }
+        }
+
+        private static string TypeBlockFile(string type)
+        {
+            if (string.Equals(type, "snapshot", StringComparison.OrdinalIgnoreCase)) return "CommandBlock.png";
+            if (type != null && type.StartsWith("old", StringComparison.OrdinalIgnoreCase)) return "CobbleStone.png";
+            return "Grass.png";
+        }
+
+        private static string Assets(string relative)
+        {
+            var path = Path.Combine(Core.Paths.Base, "Assets", relative);
+            return File.Exists(path) ? path : null;
+        }
+
+        private static BitmapImage LoadFile(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
             try
             {
-                var path = IconService.GetIconPath(id);
-                if (path == null || !File.Exists(path)) return null;
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;

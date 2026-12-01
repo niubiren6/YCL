@@ -92,6 +92,14 @@ Minecraft/JavaFinder.cs Java discovery and probing
 Minecraft/Launcher.cs   Command line assembly and process launch
 ```
 
+## Credits
+
+- Version / loader icons under `Assets/Blocks` are Minecraft block textures
+  (originally exported by Plain Craft Launcher) used to visually identify
+  game versions and loaders.
+- Community resource data and icons are provided by the public
+  [Modrinth](https://modrinth.com) API.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

@@ -25,6 +25,8 @@ namespace YCL
         private CancellationTokenSource _loginCts;
         private bool _suppressFilter;
         private bool _suppressSort;
+        private CancellationTokenSource _searchCts;
+        private CancellationTokenSource _iconCts;
 
         private static readonly string[] LoaderNames = { "Fabric", "Forge", "OptiFine" };
         private static readonly string[] FilterNames = { "全部", "正式版", "快照", "旧版本" };
@@ -69,6 +71,7 @@ namespace YCL
 
             RestoreAccount();
             await RefreshInstalledAsync();
+            PreloadPopular();
             try
             {
                 _remote = await VersionService.GetManifestAsync();
@@ -385,6 +388,7 @@ namespace YCL
                 _projects = await Modrinth.SearchAsync(category, "", 20, "downloads");
                 ProjectList.ItemsSource = _projects;
                 SearchStatus.Text = $"热门 {CategoryTitle(category)} · 按下载量排序 · 共 {_projects.Count} 个";
+                PrefetchIcons(_projects);
             }
             catch (Exception ex)
             {
@@ -616,8 +620,11 @@ namespace YCL
                 var sort = SortIndexes[Math.Max(0, SortType.SelectedIndex)];
                 SearchStatus.Text = "搜索中…";
                 ProjectList.ItemsSource = null;
-                _projects = await Modrinth.SearchAsync(category, query, 20, sort);
+                _searchCts?.Cancel();
+                _searchCts = new CancellationTokenSource();
+                _projects = await Modrinth.SearchAsync(category, query, 20, sort, _searchCts.Token);
                 ProjectList.ItemsSource = _projects;
+                PrefetchIcons(_projects);
                 SearchStatus.Text = _projects.Count == 0
                     ? "没有找到结果，换个关键词试试"
                     : $"「{query}」共 {_projects.Count} 个结果（按{SuggestSortName()}排序）";
@@ -733,6 +740,40 @@ namespace YCL
                 ResInstallBtn.IsEnabled = true;
                 EndProgress(ResProgress, ResProgressText);
             }
+        }
+
+        /// <summary>把远程图标下载到本地缓存，之后绑定直接读文件，不再逐张联网。</summary>
+        private void PrefetchIcons(IEnumerable<ResourceProject> projects)
+        {
+            _iconCts?.Cancel();
+            _iconCts = new CancellationTokenSource();
+            var token = _iconCts.Token;
+            var list = projects.ToList();
+            Task.Run(() =>
+            {
+                foreach (var p in list)
+                {
+                    if (token.IsCancellationRequested) return;
+                    if (string.IsNullOrEmpty(p.IconUrl) || p.IconUrl.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+                        || p.IconUrl.IndexOf("\\\\", StringComparison.Ordinal) >= 0) continue;
+                    var local = Cache.GetImageFile(p.IconUrl);
+                    if (string.IsNullOrEmpty(local)) continue;
+                    Dispatcher.BeginInvoke(new Action(() => { try { p.IconUrl = local; } catch { } }));
+                }
+            }, token);
+        }
+
+        /// <summary>后台预热四个资源分类的热门列表，切分类时直接命中缓存。</summary>
+        private void PreloadPopular()
+        {
+            Task.Run(async () =>
+            {
+                foreach (var key in new[] { "mod", "modpack", "resourcepack", "shader" })
+                {
+                    try { await Modrinth.SearchAsync(key, "", 20, "downloads"); } catch { }
+                    await Task.Delay(300);
+                }
+            });
         }
 
         // ---------- 进度 ----------

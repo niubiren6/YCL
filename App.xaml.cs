@@ -42,6 +42,7 @@ namespace YCL
                 }
             }
 
+            Log.Info("启动参数：" + string.Join(" ", args));
             var win = new MainWindow();
             MainWindow = win;
             win.Show();
