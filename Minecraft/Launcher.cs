@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using YCL.Core;
@@ -51,6 +52,9 @@ namespace YCL.Minecraft
                 ["assets_root"] = Paths.Assets.TrimEnd('\\'),
                 ["assets_index_name"] = version.AssetsIndex ?? "legacy",
                 ["natives_directory"] = nativesDir,
+                ["clientid"] = "",
+                ["auth_xuid"] = "",
+                ["user_properties"] = "{}",
                 ["launcher_name"] = "YCL",
                 ["launcher_version"] = "0.1",
                 ["classpath"] = string.Join(";", classPath),
@@ -137,6 +141,28 @@ namespace YCL.Minecraft
             if (Config.Current.Fullscreen && !gameArgs.Any(a => a.StartsWith("--fullscreen", StringComparison.OrdinalIgnoreCase)))
                 gameArgs.Add("--fullscreen");
 
+            // 自动进入服务器（1.20+ 用 quickPlayMultiplayer，旧版用 --server/--port）
+            if (Config.Current.InstanceServer.TryGetValue(version.Id, out var server) && !string.IsNullOrWhiteSpace(server))
+            {
+                var address = server.Trim();
+                var ip = address;
+                var port = "25565";
+                var separator = address.LastIndexOf(':');
+                if (separator > 0)
+                {
+                    ip = address.Substring(0, separator);
+                    port = address.Substring(separator + 1);
+                }
+                if (SupportsQuickPlay(version.Id))
+                    gameArgs.AddRange(new[] { "--quickPlayMultiplayer", ip + ":" + port });
+                else
+                    gameArgs.AddRange(new[] { "--server", ip, "--port", port });
+            }
+
+            // 清掉未展开的占位符（例如离线账号的 clientid/xuid），避免把 ${...} 传给游戏
+            static string Clean(string arg) => Regex.Replace(arg ?? "", @"\$\{[^}]+\}", "");
+            gameArgs = gameArgs.Select(Clean).ToList();
+
             result.Add(string.IsNullOrEmpty(version.MainClass) ? "net.minecraft.client.main.Main" : version.MainClass);
             result.AddRange(gameArgs);
 
@@ -174,6 +200,16 @@ namespace YCL.Minecraft
                 }
             };
             return proc;
+        }
+
+        /// <summary>1.20 及以上支持 quickPlayMultiplayer。</summary>
+        private static bool SupportsQuickPlay(string versionId)
+        {
+            var match = Regex.Match(versionId ?? "", @"^(\d+)\.(\d+)");
+            if (!match.Success) return false;
+            var major = int.Parse(match.Groups[1].Value);
+            var minor = int.Parse(match.Groups[2].Value);
+            return major > 1 || (major == 1 && minor >= 20);
         }
 
         private static void ExtractNatives(McVersion version, string nativesDir)

@@ -29,6 +29,7 @@
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="26,0,0,0" VerticalAlignment="Center">
                         <Button x:Name="NavLaunch" Content="启动" Style="{StaticResource BarButton}" Click="NavLaunch_Click" />
                         <Button x:Name="NavDownload" Content="下载" Style="{StaticResource BarButton}" Click="NavDownload_Click" Margin="4,0,0,0" />
+                        <Button x:Name="NavTasks" Content="任务" Style="{StaticResource BarButton}" Click="NavTasks_Click" Margin="4,0,0,0" />
                         <Button x:Name="NavSettings" Content="设置" Style="{StaticResource BarButton}" Click="NavSettings_Click" Margin="4,0,0,0" />
                     </StackPanel>
                     <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
@@ -217,6 +218,8 @@
                             <TextBox x:Name="SetupJava" />
                             <TextBlock Text="该版本 JVM 参数（留空使用全局设置）" Margin="0,12,0,6" Foreground="{StaticResource Ink2}" FontSize="12.5" />
                             <TextBox x:Name="SetupJvm" />
+                            <TextBlock Text="自动进入服务器（IP 或 IP:端口，留空不自动进服）" Margin="0,12,0,6" Foreground="{StaticResource Ink2}" FontSize="12.5" />
+                            <TextBox x:Name="SetupServer" />
                             <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                                 <Button Content="保存" Style="{StaticResource PrimaryButton}" Click="SaveVersionSetup_Click" />
                                 <TextBlock x:Name="SetupHint" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{StaticResource Ink2}" />
@@ -433,6 +436,29 @@
                             </Grid>
                         </Grid>
                     </Grid>
+                </Grid>
+
+                <!-- 下载任务 -->
+                <Grid x:Name="PageTasks" Visibility="Collapsed">
+                    <Border Background="{StaticResource Card}" CornerRadius="14" Padding="20">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition />
+                            </Grid.RowDefinitions>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="下载任务" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Button Content="清空已完成" Style="{StaticResource GhostButton}" Click="TasksClear_Click" Margin="16,0,0,0" Padding="12,6" />
+                            </StackPanel>
+                            <TextBlock x:Name="TasksSummary" Grid.Row="1" Foreground="{StaticResource Ink2}" Margin="0,8,0,10" />
+                            <ListBox x:Name="TaskList" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ItemTemplate="{StaticResource TaskRow}"
+                                     ItemContainerStyle="{StaticResource CardListItem}" />
+                        </Grid>
+                    </Border>
                 </Grid>
 
                 <!-- 设置页 -->

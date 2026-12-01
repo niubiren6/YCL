@@ -96,6 +96,7 @@ namespace YCL
                 else if (App.AutoPage == "settings") ShowPage(PageSettings);
                 else if (App.AutoPage == "mods" || App.AutoPage == "vsetup") { ShowPage(PageVersionSetup); LoadVersionSetup(); }
                 else if (App.AutoPage == "vselect") ShowPage(PageVersionSelect);
+                else if (App.AutoPage == "tasks") NavTasks_Click(null, null);
             }
 
             if (!string.IsNullOrEmpty(App.AutoCategory))
@@ -185,11 +186,34 @@ namespace YCL
             PageSettings.Visibility = page == PageSettings ? Visibility.Visible : Visibility.Collapsed;
             PageVersionSelect.Visibility = page == PageVersionSelect ? Visibility.Visible : Visibility.Collapsed;
             PageVersionSetup.Visibility = page == PageVersionSetup ? Visibility.Visible : Visibility.Collapsed;
+            PageTasks.Visibility = page == PageTasks ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void NavLaunch_Click(object sender, RoutedEventArgs e) => ShowPage(PageLaunch);
         private void NavDownload_Click(object sender, RoutedEventArgs e) => ShowPage(PageDownload);
         private void NavSettings_Click(object sender, RoutedEventArgs e) => ShowPage(PageSettings);
+
+        private void NavTasks_Click(object sender, RoutedEventArgs e)
+        {
+            ShowPage(PageTasks);
+            TaskList.ItemsSource = TaskCenter.Tasks;
+            RefreshTaskSummary();
+        }
+
+        private void TasksClear_Click(object sender, RoutedEventArgs e)
+        {
+            TaskCenter.ClearFinished();
+            RefreshTaskSummary();
+        }
+
+        private void RefreshTaskSummary()
+        {
+            var total = TaskCenter.Tasks.Count;
+            var running = TaskCenter.Tasks.Count(t => t.IsRunning);
+            TasksSummary.Text = total == 0
+                ? "暂无任务，安装版本或下载资源后会出现在这里。"
+                : $"共 {total} 个任务，进行中 {running} 个";
+        }
 
         private void VersionSelect_Click(object sender, RoutedEventArgs e) => ShowPage(PageVersionSelect);
 
@@ -268,6 +292,8 @@ namespace YCL
                 ? java : "";
             SetupJvm.Text = _currentVersion != null && Config.Current.InstanceJvmArgs.TryGetValue(_currentVersion.Id, out var jvm)
                 ? jvm : "";
+            SetupServer.Text = _currentVersion != null && Config.Current.InstanceServer.TryGetValue(_currentVersion.Id, out var server)
+                ? server : "";
             SetupHint.Text = "";
             LoadMods();
         }
@@ -288,6 +314,10 @@ namespace YCL
             var jvm = SetupJvm.Text.Trim();
             if (jvm.Length > 0) Config.Current.InstanceJvmArgs[id] = jvm;
             else Config.Current.InstanceJvmArgs.Remove(id);
+
+            var server = SetupServer.Text.Trim();
+            if (server.Length > 0) Config.Current.InstanceServer[id] = server;
+            else Config.Current.InstanceServer.Remove(id);
 
             Config.Save();
             SetupHint.Text = "已保存";
@@ -802,10 +832,12 @@ namespace YCL
             if (item == null) return;
             InstallButton.IsEnabled = false;
             BeginProgress(InstallProgress, InstallProgressText, DownloadLog);
+            var installTask = TaskCenter.Begin("安装 " + item.Id);
             try
             {
                 Log.Info("开始安装：" + item.Id);
-                await Installer.InstallAsync(item.Id, CreateProgress(InstallProgress, InstallProgressText, DownloadLog));
+                await Installer.InstallAsync(item.Id, CreateProgress(InstallProgress, InstallProgressText, DownloadLog, installTask));
+                TaskCenter.Complete(installTask);
                 DownloadLog.AppendText("安装完成。\r\n");
                 await RefreshInstalledAsync();
                 InstallButton.Content = "已安装";
@@ -813,6 +845,7 @@ namespace YCL
             catch (Exception ex)
             {
                 Log.Error(ex, "安装失败");
+                TaskCenter.Fail(installTask, ex.Message);
                 DownloadLog.AppendText("安装失败：" + ex.Message + "\r\n");
                 MessageBox.Show(this, ex.Message, "安装失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -891,6 +924,7 @@ namespace YCL
 
             LoaderInstallBtn.IsEnabled = false;
             BeginProgress(InstallProgress, InstallProgressText, DownloadLog);
+            var loaderTask = TaskCenter.Begin("安装 " + type + "（" + item.Id + "）");
             try
             {
                 var java = await Task.Run(() => JavaFinder.Best(8));
@@ -903,6 +937,7 @@ namespace YCL
                 else
                     id = await LoaderInstaller.InstallOptiFineAsync(installerJar, java, CreateProgress(InstallProgress, InstallProgressText, DownloadLog));
 
+                TaskCenter.Complete(loaderTask, id);
                 DownloadLog.AppendText("安装完成：" + id + "\r\n");
                 await RefreshInstalledAsync();
                 SelectVersion(id);
@@ -910,6 +945,7 @@ namespace YCL
             catch (Exception ex)
             {
                 Log.Error(ex, "安装加载器失败");
+                TaskCenter.Fail(loaderTask, ex.Message);
                 DownloadLog.AppendText("失败：" + ex.Message + "\r\n");
                 MessageBox.Show(this, ex.Message, "安装加载器失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -1122,6 +1158,7 @@ namespace YCL
 
             ResInstallBtn.IsEnabled = false;
             BeginProgress(ResProgress, ResProgressText, ResLog);
+            var resourceTask = TaskCenter.Begin("下载 " + _currentProject.Title);
             try
             {
                 if (_currentProject.ProjectType == "modpack")
@@ -1134,13 +1171,14 @@ namespace YCL
                 }
                 else
                 {
-                    var files = await ResourceInstaller.DownloadWithDependenciesAsync(_currentProject, version, CreateProgress(ResProgress, ResProgressText, ResLog));
+                    var files = await ResourceInstaller.DownloadWithDependenciesAsync(_currentProject, version, CreateProgress(ResProgress, ResProgressText, ResLog, resourceTask));
                     ResHint.Text = files.Count > 1 ? $"已下载 {files.Count} 个文件（含依赖）" : "已下载到 " + files[0];
                 }
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "下载资源失败");
+                TaskCenter.Fail(resourceTask, ex.Message);
                 ResLog.AppendText("失败：" + ex.Message + "\r\n");
                 MessageBox.Show(this, ex.Message, "下载失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -1201,10 +1239,12 @@ namespace YCL
             text.Visibility = Visibility.Collapsed;
         }
 
-        private IProgress<InstallProgress> CreateProgress(ProgressBar bar, TextBlock text, TextBox log)
+        private IProgress<InstallProgress> CreateProgress(ProgressBar bar, TextBlock text, TextBox log, DownloadTask task = null)
         {
             return new Progress<InstallProgress>(p =>
             {
+                if (task != null)
+                    TaskCenter.Report(task, p.Percent, "进行中", string.IsNullOrEmpty(p.Detail) ? p.Stage : p.Stage + " · " + p.Detail);
                 bar.Value = p.Percent;
                 text.Text = p.Percent.ToString("P0");
                 log.AppendText(string.IsNullOrEmpty(p.Detail)

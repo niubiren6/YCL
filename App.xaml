@@ -368,5 +368,28 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- 下载任务行 -->
+        <DataTemplate x:Key="TaskRow">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="{Binding Title}" FontSize="13.5" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource Ink2}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Status}" FontSize="12" Foreground="{StaticResource Ink2}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding ProgressText}" FontSize="12" Foreground="{StaticResource Ink2}" Width="44" TextAlignment="Right" VerticalAlignment="Center" />
+                </StackPanel>
+                <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource RoundedProgress}" Maximum="1"
+                             Value="{Binding Progress}" Margin="0,8,0,0" Height="4" />
+            </Grid>
+        </DataTemplate>
     </Application.Resources>
 </Application>
