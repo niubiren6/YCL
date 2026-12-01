@@ -199,15 +199,24 @@
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
                                             <RowDefinition />
+                                            <RowDefinition Height="Auto" />
                                         </Grid.RowDefinitions>
                                         <TextBlock x:Name="SearchStatus" Text="输入关键词开始搜索" Foreground="{StaticResource Ink2}"
-                                                   FontSize="12.5" Margin="8,6,0,6" />
-                                        <ListBox x:Name="ProjectList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True" Grid.Row="1" Background="Transparent" BorderThickness="0" IsSynchronizedWithCurrentItem="False"
+                                                   FontSize="12.5" Margin="8,4,0,4" />
+                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="4,0,0,6">
+                                            <ComboBox x:Name="GameVersionFilter" Width="132" SelectionChanged="FilterChanged" />
+                                            <ComboBox x:Name="LoaderFilter" Width="118" Margin="8,0,0,0" SelectionChanged="FilterChanged" />
+                                            <ComboBox x:Name="CategoryFilter" Width="132" Margin="8,0,0,0" SelectionChanged="FilterChanged" />
+                                        </StackPanel>
+                                        <ListBox x:Name="ProjectList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True" Grid.Row="2" Background="Transparent" BorderThickness="0" IsSynchronizedWithCurrentItem="False"
                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                                  ItemTemplate="{StaticResource ProjectRow}"
                                                  ItemContainerStyle="{StaticResource CardListItem}"
                                                  SelectionChanged="ProjectList_SelectionChanged" />
+                                        <Button x:Name="LoadMoreBtn" Grid.Row="3" Content="加载更多" Style="{StaticResource GhostButton}"
+                                                HorizontalAlignment="Center" Margin="0,8,0,4" Visibility="Collapsed" Click="LoadMore_Click" />
                                     </Grid>
                                 </Border>
 

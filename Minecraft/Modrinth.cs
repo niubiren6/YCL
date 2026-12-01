@@ -65,9 +65,10 @@ namespace YCL.Minecraft
         };
 
         public static async Task<List<ResourceProject>> SearchAsync(string projectType, string query, int limit = 20,
-            string sortIndex = "relevance", CancellationToken ct = default)
+            string sortIndex = "relevance", string gameVersion = null, string loader = null, string category = null,
+            int offset = 0, CancellationToken ct = default)
         {
-            var cacheKey = $"search|{projectType}|{query}|{sortIndex}|{limit}";
+            var cacheKey = $"search|{projectType}|{query}|{sortIndex}|{limit}|{offset}|{gameVersion}|{loader}|{category}";
             var sw = Stopwatch.StartNew();
             var cached = Cache.GetText(cacheKey, TimeSpan.FromMinutes(10));
             var json = cached != null ? JObject.Parse(cached) : null;
@@ -78,8 +79,12 @@ namespace YCL.Minecraft
             else
             {
                 var q = Uri.EscapeDataString(query ?? "");
-                var facets = Uri.EscapeDataString($"[[\"project_type:{projectType}\"]]");
-                var url = $"{Base}/search?query={q}&facets={facets}&limit={limit}&index={sortIndex}";
+                var facetList = new List<string> { $"[\"project_type:{projectType}\"]" };
+                if (!string.IsNullOrEmpty(gameVersion)) facetList.Add($"[\"versions:{gameVersion}\"]");
+                if (!string.IsNullOrEmpty(loader)) facetList.Add($"[\"categories:{loader}\"]");
+                if (!string.IsNullOrEmpty(category)) facetList.Add($"[\"categories:{category}\"]");
+                var facets = Uri.EscapeDataString("[" + string.Join(",", facetList) + "]");
+                var url = $"{Base}/search?query={q}&facets={facets}&limit={limit}&offset={offset}&index={sortIndex}";
                 json = await Downloader.GetJsonAsync(url, ct).ConfigureAwait(false);
                 Cache.PutText(cacheKey, json.ToString());
             }

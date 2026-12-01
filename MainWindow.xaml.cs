@@ -25,6 +25,9 @@ namespace YCL
         private CancellationTokenSource _loginCts;
         private bool _suppressFilter;
         private bool _suppressSort;
+        private const int PageSize = 20;
+        private int _offset;
+        private bool _hasMore;
         private CancellationTokenSource _searchCts;
         private CancellationTokenSource _iconCts;
 
@@ -76,6 +79,7 @@ namespace YCL
             {
                 _remote = await VersionService.GetManifestAsync();
                 ApplyRemoteFilter();
+                PopulateFilters();
             }
             catch (Exception ex)
             {
@@ -370,33 +374,6 @@ namespace YCL
             return c?.Title ?? key;
         }
 
-        /// <summary>进入分类时先展示下载量最高的内容，而不是空白页。</summary>
-        private async Task LoadPopularAsync()
-        {
-            var category = CurrentCategoryKey();
-            if (category == "vanilla") return;
-            try
-            {
-                SearchStatus.Text = "加载热门内容…";
-                if (SortType.SelectedIndex != 1)
-                {
-                    _suppressSort = true;
-                    SortType.SelectedIndex = 1;
-                    _suppressSort = false;
-                }
-                ProjectList.ItemsSource = null;
-                _projects = await Modrinth.SearchAsync(category, "", 20, "downloads");
-                ProjectList.ItemsSource = _projects;
-                SearchStatus.Text = $"热门 {CategoryTitle(category)} · 按下载量排序 · 共 {_projects.Count} 个";
-                PrefetchIcons(_projects);
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "加载热门内容失败");
-                SearchStatus.Text = "加载失败：" + ex.Message;
-            }
-        }
-
         private string CurrentCategoryKey()
         {
             var item = CategoryList.SelectedItem as CategoryItem;
@@ -412,7 +389,7 @@ namespace YCL
             {
                 if (filterIndex == 1 && !e.Type.Equals("release", StringComparison.OrdinalIgnoreCase)) return false;
                 if (filterIndex == 2 && !e.Type.Equals("snapshot", StringComparison.OrdinalIgnoreCase)) return false;
-                if (filterIndex == 3 && !(e.Type.StartsWith("old", StringComparison.OrdinalIgnoreCase))) return false;
+                if (filterIndex == 3 && !e.Type.StartsWith("old", StringComparison.OrdinalIgnoreCase)) return false;
                 if (keyword.Length > 0 && e.Id.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) < 0) return false;
                 return true;
             }).Select(VersionItem.FromRemote).ToList();
@@ -445,6 +422,7 @@ namespace YCL
             {
                 _remote = await VersionService.GetManifestAsync(true);
                 ApplyRemoteFilter();
+                PopulateFilters();
             }
             catch (Exception ex)
             {
@@ -590,12 +568,64 @@ namespace YCL
             }
         }
 
-        // ---------- 下载：社区资源 ----------
+        /// <summary>进入分类时先展示下载量最高的内容（走统一的检索逻辑，支持筛选/翻页）。</summary>
+        private async Task LoadPopularAsync()
+        {
+            var category = CurrentCategoryKey();
+            if (category == "vanilla") return;
+            if (SortType.SelectedIndex != 1)
+            {
+                _suppressSort = true;
+                SortType.SelectedIndex = 1;
+                _suppressSort = false;
+            }
+            CategoryFilter.Visibility = category == "mod" ? Visibility.Visible : Visibility.Collapsed;
+            await RunSearchAsync(false);
+        }
+        private string SelectedGameVersion()
+        {
+            if (GameVersionFilter.SelectedIndex <= 0) return null;
+            return GameVersionFilter.SelectedItem as string;
+        }
+
+        private string SelectedLoader()
+        {
+            if (LoaderFilter.SelectedIndex <= 0) return null;
+            return LoaderFilter.SelectedItem as string;
+        }
+
+        private string SelectedCategoryFacet()
+        {
+            if (CategoryFilter.SelectedIndex <= 0) return null;
+            return CategoryFilter.SelectedItem as string;
+        }
+
+        private void PopulateFilters()
+        {
+            var versions = new List<string> { "全部版本" };
+            versions.AddRange(_remote.Where(v => v.Type == "release").Take(80).Select(v => v.Id));
+            GameVersionFilter.ItemsSource = versions;
+            GameVersionFilter.SelectedIndex = 0;
+            LoaderFilter.ItemsSource = new[] { "全部加载器", "fabric", "forge", "neoforge", "quilt" };
+            LoaderFilter.SelectedIndex = 0;
+            CategoryFilter.ItemsSource = new[] { "全部分类", "optimization", "technology", "magic", "adventure", "decoration", "utility", "worldgen", "storage", "library" };
+            CategoryFilter.SelectedIndex = 0;
+        }
+
+        private async void FilterChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded) return;
+            var category = CurrentCategoryKey();
+            if (category == "vanilla") return;
+            CategoryFilter.Visibility = category == "mod" ? Visibility.Visible : Visibility.Collapsed;
+            await RunSearchAsync(false);
+        }
+
         private async void SortType_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_suppressSort || !IsLoaded) return;
-            if (string.IsNullOrWhiteSpace(SearchBox.Text)) await LoadPopularAsync();
-            else Search_Click(null, null);
+            if (CurrentCategoryKey() == "vanilla") return;
+            await RunSearchAsync(false);
         }
 
         private void SearchBox_KeyDown(object sender, KeyEventArgs e)
@@ -605,41 +635,82 @@ namespace YCL
 
         private async void Search_Click(object sender, RoutedEventArgs e)
         {
+            if (CurrentCategoryKey() == "vanilla") return;
+            await RunSearchAsync(false);
+        }
+
+        private async void LoadMore_Click(object sender, RoutedEventArgs e)
+        {
+            await RunSearchAsync(true);
+        }
+
+        /// <summary>统一的资源检索：普通搜索、热门、筛选、翻页都走这里。</summary>
+        private async Task RunSearchAsync(bool append)
+        {
             var category = CurrentCategoryKey();
             if (category == "vanilla") return;
+
             var query = SearchBox.Text.Trim();
-            if (query.Length == 0)
-            {
-                await LoadPopularAsync();
-                return;
-            }
+            var sort = query.Length == 0 ? "downloads" : SortIndexes[Math.Max(0, SortType.SelectedIndex)];
+            var gameVersion = SelectedGameVersion();
+            var loader = SelectedLoader();
+            var facetCategory = SelectedCategoryFacet() == null ? null : SelectedCategoryFacet();
+
             try
             {
-                ResourceListPane.Visibility = Visibility.Visible;
-                ResourceDetailPane.Visibility = Visibility.Collapsed;
-                var sort = SortIndexes[Math.Max(0, SortType.SelectedIndex)];
-                SearchStatus.Text = "搜索中…";
-                ProjectList.ItemsSource = null;
+                if (!append)
+                {
+                    _offset = 0;
+                    SearchStatus.Text = "加载中…";
+                    ResourceListPane.Visibility = Visibility.Visible;
+                    ResourceDetailPane.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    LoadMoreBtn.IsEnabled = false;
+                    LoadMoreBtn.Content = "加载中…";
+                }
+
                 _searchCts?.Cancel();
                 _searchCts = new CancellationTokenSource();
-                _projects = await Modrinth.SearchAsync(category, query, 20, sort, _searchCts.Token);
-                ProjectList.ItemsSource = _projects;
-                PrefetchIcons(_projects);
-                SearchStatus.Text = _projects.Count == 0
-                    ? "没有找到结果，换个关键词试试"
-                    : $"「{query}」共 {_projects.Count} 个结果（按{SuggestSortName()}排序）";
+                var list = await Modrinth.SearchAsync(category, query, PageSize, sort, gameVersion, loader,
+                    facetCategory, _offset, _searchCts.Token);
+
+                if (append)
+                {
+                    _projects.AddRange(list);
+                    ProjectList.ItemsSource = null;
+                    ProjectList.ItemsSource = _projects;
+                }
+                else
+                {
+                    _projects = list;
+                    ProjectList.ItemsSource = _projects;
+                    PrefetchIcons(list);
+                }
+
+                _offset += list.Count;
+                _hasMore = list.Count == PageSize;
+                LoadMoreBtn.Visibility = _hasMore ? Visibility.Visible : Visibility.Collapsed;
+
+                var desc = query.Length == 0 ? $"热门 {CategoryTitle(category)}" : $"「{query}」";
+                var filters = new List<string>();
+                if (gameVersion != null) filters.Add(gameVersion);
+                if (loader != null) filters.Add(loader);
+                SearchStatus.Text = $"{desc} · 共 {_projects.Count} 个" +
+                                    (filters.Count > 0 ? " · " + string.Join(" / ", filters) : "");
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
                 Log.Error(ex, "搜索失败");
                 SearchStatus.Text = "搜索失败：" + ex.Message;
             }
-        }
-
-        private string SuggestSortName()
-        {
-            var i = SortType.SelectedIndex;
-            return i >= 0 && i < SortNames.Length ? SortNames[i] : "相关度";
+            finally
+            {
+                LoadMoreBtn.IsEnabled = true;
+                LoadMoreBtn.Content = "加载更多";
+            }
         }
 
         private async void ProjectList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -659,42 +730,28 @@ namespace YCL
 
             try
             {
-                _projectVersions = await Modrinth.GetVersionsAsync(project.Id);
+                var gameVersion = SelectedGameVersion();
+                _projectVersions = await Modrinth.GetVersionsAsync(project.Id, gameVersion);
+                var fallback = false;
+                if (_projectVersions.Count == 0 && gameVersion != null)
+                {
+                    _projectVersions = await Modrinth.GetVersionsAsync(project.Id);
+                    fallback = true;
+                }
                 ResVersion.ItemsSource = _projectVersions;
                 var preferred = _projectVersions.FirstOrDefault(v => string.Equals(v.VersionType, "release", StringComparison.OrdinalIgnoreCase))
                                 ?? _projectVersions.FirstOrDefault();
                 if (preferred != null) ResVersion.SelectedItem = preferred;
                 ResInstallBtn.IsEnabled = _projectVersions.Count > 0;
                 ResInstallBtn.Content = project.ProjectType == "modpack" ? "安装整合包" : "下载";
-                ResHint.Text = _projectVersions.Count == 0 ? "没有可下载的文件" : "";
+                ResHint.Text = _projectVersions.Count == 0
+                    ? "没有可下载的文件"
+                    : fallback ? $"该资源没有适配 {gameVersion} 的版本，已显示全部" : "";
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "读取资源版本失败");
                 ResHint.Text = "读取失败：" + ex.Message;
-            }
-        }
-
-        private static BitmapImage LoadImage(string url)
-        {
-            if (string.IsNullOrEmpty(url)) return null;
-            try
-            {
-                using (var client = new System.Net.WebClient())
-                using (var stream = client.OpenRead(url))
-                {
-                    var bmp = new BitmapImage();
-                    bmp.BeginInit();
-                    bmp.CacheOption = BitmapCacheOption.OnLoad;
-                    bmp.StreamSource = stream;
-                    bmp.EndInit();
-                    bmp.Freeze();
-                    return bmp;
-                }
-            }
-            catch
-            {
-                return null;
             }
         }
 
@@ -741,7 +798,6 @@ namespace YCL
                 EndProgress(ResProgress, ResProgressText);
             }
         }
-
         /// <summary>把远程图标下载到本地缓存，之后绑定直接读文件，不再逐张联网。</summary>
         private void PrefetchIcons(IEnumerable<ResourceProject> projects)
         {
