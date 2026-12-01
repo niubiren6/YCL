@@ -21,6 +21,7 @@ namespace YCL
     {
         private Account _account;
         private McVersion _currentVersion;
+        private string _loginTab = "offline";
         private List<McVersion> _installed = new List<McVersion>();
         private List<VersionEntry> _remote = new List<VersionEntry>();
         private CancellationTokenSource _loginCts;
@@ -301,15 +302,92 @@ namespace YCL
         private void RestoreAccount()
         {
             _account = Config.Current.Accounts.LastOrDefault();
+            _loginTab = _account != null && _account.IsMs ? "ms" : "offline";
             UpdateAccountUi();
+            if (!string.IsNullOrEmpty(App.AutoLoginTab)) _loginTab = App.AutoLoginTab;
+            UpdateTabs();
             OfflineName.Text = _account != null && !_account.IsMs ? _account.Name : "Steve";
+        }
+
+        private void TabMs_Click(object sender, RoutedEventArgs e)
+        {
+            _loginTab = "ms";
+            UpdateTabs();
+        }
+
+        private void TabOffline_Click(object sender, RoutedEventArgs e)
+        {
+            _loginTab = "offline";
+            UpdateTabs();
+        }
+
+        private void UpdateTabs()
+        {
+            var ms = _loginTab == "ms";
+            MsPanel.Visibility = ms ? Visibility.Visible : Visibility.Collapsed;
+            OfflinePanel.Visibility = ms ? Visibility.Collapsed : Visibility.Visible;
+            StyleTab(TabMs, ms);
+            StyleTab(TabOffline, !ms);
+        }
+
+        private static void StyleTab(Button button, bool active)
+        {
+            button.Background = active ? new SolidColorBrush(Color.FromRgb(0x1D, 0x1D, 0x1F)) : Brushes.Transparent;
+            button.Foreground = active ? Brushes.White : new SolidColorBrush(Color.FromRgb(0x1D, 0x1D, 0x1F));
         }
 
         private void UpdateAccountUi()
         {
-            AccountText.Text = _account == null
-                ? "未登录（离线）"
-                : $"{_account.Name}（{(_account.IsMs ? "微软账号" : "离线")}）\nUUID：{_account.Uuid}";
+            var isMs = _account != null && _account.IsMs;
+            MsName.Text = isMs ? _account.Name : "未登录";
+            MsUuid.Text = isMs ? _account.Uuid : "";
+            MsAction.Content = isMs ? "退出登录" : "登录";
+            if (isMs) LoadMsAvatar(_account.Uuid);
+            else MsAvatar.Source = null;
+        }
+
+        /// <summary>正版皮肤头像：按 UUID 从 mc-heads 拉取并缓存到本地。</summary>
+        private void LoadMsAvatar(string uuid)
+        {
+            if (string.IsNullOrEmpty(uuid))
+            {
+                MsAvatar.Source = null;
+                return;
+            }
+            Task.Run(() =>
+            {
+                var file = Cache.GetImageFile($"https://mc-heads.net/avatar/{uuid}/64");
+                if (string.IsNullOrEmpty(file)) return;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        var bmp = new BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.UriSource = new Uri(file, UriKind.Absolute);
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        MsAvatar.Source = bmp;
+                    }
+                    catch { }
+                }));
+            });
+        }
+
+        private void MsAction_Click(object sender, RoutedEventArgs e)
+        {
+            if (_account != null && _account.IsMs)
+            {
+                if (MessageBox.Show(this, "确定退出当前微软账号？", "退出登录", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+                    return;
+                Config.Current.Accounts.RemoveAll(a => a.IsMs);
+                Config.Save();
+                _account = null;
+                UpdateAccountUi();
+                return;
+            }
+            MsLogin_Click(sender, e);
         }
 
         private void OfflineLogin_Click(object sender, RoutedEventArgs e)
@@ -357,7 +435,9 @@ namespace YCL
                 var account = await Auth.CompleteMicrosoftLoginAsync(clientId, msToken, refresh, _loginCts.Token);
                 _account = account;
                 SaveAccount(account);
+                _loginTab = "ms";
                 UpdateAccountUi();
+                UpdateTabs();
                 Log.Info($"微软登录成功：{account.Name}（{account.Uuid}）");
             }
             catch (OperationCanceledException)
