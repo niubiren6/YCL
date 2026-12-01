@@ -1,0 +1,290 @@
+using System;
+using System.Collections.Generic;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
+using YCL.Core;
+
+namespace YCL.Minecraft
+{
+    public class DeviceCodeInfo
+    {
+        public string UserCode { get; set; }
+        public string DeviceCode { get; set; }
+        public string VerificationUri { get; set; }
+        public int Interval { get; set; } = 5;
+        public int ExpiresIn { get; set; } = 900;
+    }
+
+    /// <summary>登录：离线账号 + 微软设备代码流（OAuth → XBL → XSTS → Minecraft）。</summary>
+    public static class Auth
+    {
+        private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+
+        private const string MsTokenUrl = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+
+        /// <summary>生成离线账号（UUID 按 Java 版离线规则由用户名算出）。</summary>
+        public static Account CreateOffline(string name)
+        {
+            name = (name ?? "").Trim();
+            if (string.IsNullOrEmpty(name)) throw new ArgumentException("用户名不能为空");
+            return new Account
+            {
+                Type = "offline",
+                Name = name,
+                Uuid = OfflineUuid(name),
+                AccessToken = "0",
+                RefreshToken = "",
+                ExpiresAt = 0
+            };
+        }
+
+        public static string OfflineUuid(string name)
+        {
+            using (var md5 = MD5.Create())
+            {
+                var hash = md5.ComputeHash(Encoding.UTF8.GetBytes("OfflinePlayer:" + name));
+                var sb = new StringBuilder();
+                for (var i = 0; i < 16; i++)
+                {
+                    if (i == 4 || i == 6 || i == 8 || i == 10) sb.Append('-');
+                    sb.Append(hash[i].ToString("x2"));
+                }
+                return sb.ToString();
+            }
+        }
+
+        /// <summary>第一步：申请设备代码，需要把 UserCode 展示给用户并打开浏览器。</summary>
+        public static async Task<DeviceCodeInfo> StartDeviceCodeAsync(string clientId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(clientId))
+                throw new Exception("还没有配置微软登录的 ClientId。\n请在 YCL\\config.json 里填写 MsClientId，或到设置页填写。");
+
+            using (var resp = await Http.PostAsync("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode",
+                new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["client_id"] = clientId,
+                    ["scope"] = "XboxLive.signin offline_access"
+                }), ct).ConfigureAwait(false))
+            {
+                var text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                    throw new Exception("申请设备代码失败：" + ErrorText(text));
+                var json = JObject.Parse(text);
+                return new DeviceCodeInfo
+                {
+                    DeviceCode = (string)json["device_code"],
+                    UserCode = (string)json["user_code"],
+                    VerificationUri = (string)json["verification_uri"],
+                    Interval = (int?)json["interval"] ?? 5,
+                    ExpiresIn = (int?)json["expires_in"] ?? 900
+                };
+            }
+        }
+
+        /// <summary>第二步：轮询换取 Microsoft access token（用户完成浏览器登录后返回）。</summary>
+        public static async Task<(string AccessToken, string RefreshToken)> WaitForTokenAsync(
+            string clientId, DeviceCodeInfo code, CancellationToken ct = default)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(code.ExpiresIn);
+            while (DateTime.UtcNow < deadline)
+            {
+                ct.ThrowIfCancellationRequested();
+                await Task.Delay(TimeSpan.FromSeconds(Math.Max(2, code.Interval)), ct).ConfigureAwait(false);
+                using (var resp = await Http.PostAsync(MsTokenUrl, new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["client_id"] = clientId,
+                    ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code",
+                    ["device_code"] = code.DeviceCode
+                }), ct).ConfigureAwait(false))
+                {
+                    var text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    var json = JObject.Parse(text);
+                    if (resp.IsSuccessStatusCode)
+                        return ((string)json["access_token"], (string)json["refresh_token"]);
+
+                    var err = (string)json["error"];
+                    switch (err)
+                    {
+                        case "authorization_pending":
+                        case "slow_down":
+                            continue;
+                        case "authorization_declined":
+                            throw new Exception("你取消了登录授权。");
+                        case "expired_token":
+                            throw new Exception("设备代码已过期，请重新登录。");
+                        default:
+                            throw new Exception("登录失败：" + ErrorText(text));
+                    }
+                }
+            }
+            throw new TimeoutException("等待登录超时，请重试。");
+        }
+
+        /// <summary>用 refresh_token 刷新 Microsoft access token。</summary>
+        public static async Task<(string AccessToken, string RefreshToken)> RefreshMsTokenAsync(
+            string clientId, string refreshToken, CancellationToken ct = default)
+        {
+            using (var resp = await Http.PostAsync(MsTokenUrl, new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["client_id"] = clientId,
+                ["grant_type"] = "refresh_token",
+                ["refresh_token"] = refreshToken,
+                ["scope"] = "XboxLive.signin offline_access"
+            }), ct).ConfigureAwait(false))
+            {
+                var text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) throw new Exception("刷新登录状态失败：" + ErrorText(text));
+                var json = JObject.Parse(text);
+                return ((string)json["access_token"], (string)json["refresh_token"]);
+            }
+        }
+
+        /// <summary>完整走一遍：MS token → XBL → XSTS → Minecraft token → 玩家资料。</summary>
+        public static async Task<Account> CompleteMicrosoftLoginAsync(string clientId, string msAccessToken,
+            string msRefreshToken, CancellationToken ct = default)
+        {
+            Log.Info("微软登录：Xbox Live 认证");
+            var xblToken = await XboxLiveAuthenticateAsync(msAccessToken, ct).ConfigureAwait(false);
+
+            Log.Info("微软登录：XSTS 授权");
+            var (xsts, uhs) = await XstsAuthorizeAsync(xblToken, ct).ConfigureAwait(false);
+
+            Log.Info("微软登录：获取 Minecraft 令牌");
+            var (mcToken, expiresIn) = await MinecraftLoginAsync(xsts, uhs, ct).ConfigureAwait(false);
+
+            Log.Info("微软登录：读取玩家资料");
+            var (uuid, name) = await GetProfileAsync(mcToken, ct).ConfigureAwait(false);
+
+            return new Account
+            {
+                Type = "ms",
+                Name = name,
+                Uuid = uuid,
+                AccessToken = mcToken,
+                RefreshToken = msRefreshToken,
+                ExpiresAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + expiresIn - 3600
+            };
+        }
+
+        private static async Task<string> XboxLiveAuthenticateAsync(string msAccessToken, CancellationToken ct)
+        {
+            var body = new JObject
+            {
+                ["Properties"] = new JObject
+                {
+                    ["AuthMethod"] = "RPS",
+                    ["SiteName"] = "user.auth.xboxlive.com",
+                    ["RpsTicket"] = "d=" + msAccessToken
+                },
+                ["RelyingParty"] = "http://auth.xboxlive.com",
+                ["TokenType"] = "JWT"
+            };
+            var json = await PostJsonAsync("https://user.auth.xboxlive.com/user/authenticate", body, ct).ConfigureAwait(false);
+            return (string)json["Token"];
+        }
+
+        private static async Task<(string Token, string Uhs)> XstsAuthorizeAsync(string xblToken, CancellationToken ct)
+        {
+            var body = new JObject
+            {
+                ["Properties"] = new JObject
+                {
+                    ["SandboxId"] = "RETAIL",
+                    ["UserTokens"] = new JArray(xblToken)
+                },
+                ["RelyingParty"] = "rp://api.minecraftservices.com/",
+                ["TokenType"] = "JWT"
+            };
+            try
+            {
+                var json = await PostJsonAsync("https://xsts.auth.xboxlive.com/xsts/authorize", body, ct).ConfigureAwait(false);
+                var uhs = (string)json["DisplayClaims"]["xui"][0]["uhs"];
+                return ((string)json["Token"], uhs);
+            }
+            catch (Exception ex)
+            {
+                var xerr = ex.Data["XErr"] as string;
+                switch (xerr)
+                {
+                    case "2148916233":
+                        throw new Exception("这个微软账号还没有 Xbox 档案。\n请先到 https://www.xbox.com 登录一次并创建档案，然后再试。");
+                    case "2148916235":
+                        throw new Exception("当前网络的地区受 Xbox Live 限制，无法登录。");
+                    case "2148916238":
+                        throw new Exception("这是未成年账号，需要家长在微软家庭组里批准后才能使用。");
+                    default:
+                        throw;
+                }
+            }
+        }
+
+        private static async Task<(string Token, int ExpiresIn)> MinecraftLoginAsync(string xsts, string uhs, CancellationToken ct)
+        {
+            var body = new JObject { ["identityToken"] = $"XBL3.0 x={uhs};{xsts}" };
+            try
+            {
+                var json = await PostJsonAsync("https://api.minecraftservices.com/authentication/login_with_xbox", body, ct).ConfigureAwait(false);
+                return ((string)json["access_token"], (int?)json["expires_in"] ?? 86400);
+            }
+            catch (Exception ex)
+            {
+                if (ex.Message.IndexOf("Invalid app registration", StringComparison.OrdinalIgnoreCase) >= 0)
+                    throw new Exception("这个 Azure 应用还没有获得 Minecraft API 的访问许可。\n" +
+                                        "新应用需要在 https://aka.ms/mce-reviewappid 提交申请，审核通过后才能登录。");
+                throw;
+            }
+        }
+
+        private static async Task<(string Uuid, string Name)> GetProfileAsync(string mcToken, CancellationToken ct)
+        {
+            using (var req = new HttpRequestMessage(HttpMethod.Get, "https://api.minecraftservices.com/minecraft/profile"))
+            {
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", mcToken);
+                using (var resp = await Http.SendAsync(req, ct).ConfigureAwait(false))
+                {
+                    var text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    if (!resp.IsSuccessStatusCode)
+                        throw new Exception("读取玩家资料失败：" + ErrorText(text));
+                    var json = JObject.Parse(text);
+                    return ((string)json["id"], (string)json["name"]);
+                }
+            }
+        }
+
+        private static async Task<JObject> PostJsonAsync(string url, JObject body, CancellationToken ct)
+        {
+            using (var content = new StringContent(body.ToString(), Encoding.UTF8, "application/json"))
+            using (var resp = await Http.PostAsync(url, content, ct).ConfigureAwait(false))
+            {
+                var text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    JObject err = null;
+                    try { err = JObject.Parse(text); } catch { }
+                    var ex = new Exception("请求失败（" + (int)resp.StatusCode + "）：" + text);
+                    if (err?["XErr"] != null) ex.Data["XErr"] = (string)err["XErr"];
+                    throw ex;
+                }
+                return JObject.Parse(text);
+            }
+        }
+
+        private static string ErrorText(string text)
+        {
+            try
+            {
+                var json = JObject.Parse(text);
+                return (string)json["error_description"] ?? (string)json["errorMessage"] ?? (string)json["error"] ?? text;
+            }
+            catch
+            {
+                return text;
+            }
+        }
+    }
+}
