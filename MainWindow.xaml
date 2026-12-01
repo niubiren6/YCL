@@ -15,6 +15,7 @@
                 <RowDefinition Height="48" />
                 <RowDefinition />
             </Grid.RowDefinitions>
+            <Image x:Name="BackgroundImage" Grid.RowSpan="2" Stretch="UniformToFill" Opacity="0" IsHitTestVisible="False" />
 
             <!-- 顶部栏 -->
             <Border Grid.Row="0" Background="{StaticResource BarBg}" MouseLeftButtonDown="Header_MouseLeftButtonDown">
@@ -491,7 +492,20 @@
                                 <Button Content="手动指定…" Style="{StaticResource GhostButton}" Click="JavaBrowse_Click" Margin="8,0,0,0" />
                                 <Button Content="打开目录" Style="{StaticResource GhostButton}" Click="JavaOpenFolder_Click" Margin="8,0,0,0" />
                             </StackPanel>
-                            <TextBlock Text="下载源" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
+                            <TextBlock Text="背景图片（留空为纯色背景）" Margin="0,16,0,6" Foreground="{StaticResource Ink2}" />
+                            <Grid Width="620" HorizontalAlignment="Left">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="SetBackground" />
+                                <Button Grid.Column="1" Content="浏览…" Style="{StaticResource GhostButton}" Click="BackgroundBrowse_Click" Margin="8,0,0,0" />
+                                <Button Grid.Column="2" Content="清除" Style="{StaticResource GhostButton}" Click="BackgroundClear_Click" Margin="8,0,0,0" />
+                            </Grid>
+                            <TextBlock Text="背景不透明度" Margin="0,12,0,6" Foreground="{StaticResource Ink2}" />
+                            <Slider x:Name="SetBgOpacity" Width="320" HorizontalAlignment="Left" Minimum="0" Maximum="1"
+                                    TickFrequency="0.05" ValueChanged="SetBgOpacity_ValueChanged" />                            <TextBlock Text="下载源" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
                             <ComboBox x:Name="SetSource" Width="220" HorizontalAlignment="Left" />
                             <TextBlock Text="微软登录 ClientId（Azure 应用的应用程序 ID）" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
                             <TextBox x:Name="SetMsClient" />

@@ -1267,6 +1267,9 @@ namespace YCL
             SetMsClient.Text = s.MsClientId;
             SetSource.ItemsSource = SourceNames;
             SetSource.SelectedIndex = string.Equals(s.DownloadSource, "official", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            SetBackground.Text = s.BackgroundPath ?? "";
+            SetBgOpacity.Value = Math.Max(0, Math.Min(1, s.BackgroundOpacity));
+            ApplyBackground();
             SetGc.ItemsSource = new[] { "默认（不指定）", "G1GC（推荐）", "ZGC" };
             SetGc.SelectedIndex = Math.Max(0, Math.Min(2, s.GcMode));
             SetIsolate.ItemsSource = new[] { "自动（有 mods 即隔离）", "关闭隔离", "强制隔离" };
@@ -1276,6 +1279,57 @@ namespace YCL
             SetWinW.Text = s.WindowWidth.ToString();
             SetWinH.Text = s.WindowHeight.ToString();
             SetFullscreen.IsChecked = s.Fullscreen;
+        }
+
+        private void ApplyBackground()
+        {
+            var path = Config.Current.BackgroundPath;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                BackgroundImage.Source = null;
+                BackgroundImage.Opacity = 0;
+                return;
+            }
+            try
+            {
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.UriSource = new Uri(path, UriKind.Absolute);
+                image.EndInit();
+                image.Freeze();
+                BackgroundImage.Source = image;
+                BackgroundImage.Opacity = Math.Max(0, Math.Min(1, Config.Current.BackgroundOpacity));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("加载背景图失败：" + ex.Message);
+            }
+        }
+
+        private void BackgroundBrowse_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "图片|*.png;*.jpg;*.jpeg;*.bmp;*.webp|所有文件|*.*", Title = "选择背景图片" };
+            if (dialog.ShowDialog(this) != true) return;
+            Config.Current.BackgroundPath = dialog.FileName;
+            SetBackground.Text = dialog.FileName;
+            Config.Save();
+            ApplyBackground();
+        }
+
+        private void BackgroundClear_Click(object sender, RoutedEventArgs e)
+        {
+            Config.Current.BackgroundPath = "";
+            SetBackground.Text = "";
+            Config.Save();
+            ApplyBackground();
+        }
+
+        private void SetBgOpacity_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (BackgroundImage == null) return;
+            Config.Current.BackgroundOpacity = e.NewValue;
+            ApplyBackground();
         }
 
         private void SetMemorySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1385,6 +1439,9 @@ namespace YCL
                 s.GcMode = Math.Max(0, SetGc.SelectedIndex);
                 s.IsolateMode = Math.Max(0, SetIsolate.SelectedIndex);
                 s.DownloadThreads = int.TryParse(SetThreads.Text.Trim(), out var threads) ? Math.Max(1, Math.Min(64, threads)) : 8;
+                s.BackgroundPath = SetBackground.Text.Trim();
+                s.BackgroundOpacity = SetBgOpacity.Value;
+                ApplyBackground();
                 s.JvmArgs = SetJvm.Text.Trim();
                 s.WindowWidth = int.TryParse(SetWinW.Text.Trim(), out var w) ? Math.Max(320, w) : 854;
                 s.WindowHeight = int.TryParse(SetWinH.Text.Trim(), out var h) ? Math.Max(240, h) : 480;

@@ -50,6 +50,10 @@ namespace YCL.Core
         public int WindowHeight { get; set; } = 480;
         /// <summary>启动时全屏。</summary>
         public bool Fullscreen { get; set; }
+        /// <summary>背景图片路径（留空为纯色背景）。</summary>
+        public string BackgroundPath { get; set; } = "";
+        /// <summary>背景图片不透明度（0~1）。</summary>
+        public double BackgroundOpacity { get; set; } = 0.18;
         /// <summary>版本启动后自动进入的服务器（IP 或 IP:端口）。</summary>
         public Dictionary<string, string> InstanceServer { get; set; } = new Dictionary<string, string>();
         /// <summary>版本隔离：0 自动（有 mods 即隔离），1 关闭，2 强制开启。</summary>
