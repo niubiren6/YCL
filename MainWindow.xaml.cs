@@ -11,6 +11,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using YCL.Core;
 using YCL.Minecraft;
+using YCL.UI;
 
 namespace YCL
 {
@@ -20,6 +21,11 @@ namespace YCL
         private List<McVersion> _installed = new List<McVersion>();
         private List<VersionEntry> _remote = new List<VersionEntry>();
         private CancellationTokenSource _loginCts;
+        private bool _suppressFilter;
+
+        private static readonly string[] LoaderNames = { "Fabric", "Forge", "OptiFine" };
+        private static readonly string[] FilterNames = { "全部", "正式版", "快照", "旧版本" };
+        private static readonly string[] SourceNames = { "BMCLAPI 镜像（推荐）", "Mojang 官方源" };
 
         public MainWindow()
         {
@@ -32,14 +38,19 @@ namespace YCL
         private async Task InitAsync()
         {
             LoadSettingsToUi();
-            if (LoaderType.SelectedIndex < 0) LoaderType.SelectedIndex = 0;
+            LoaderType.ItemsSource = LoaderNames;
+            LoaderType.SelectedIndex = 0;
+            FilterType.ItemsSource = FilterNames;
+            _suppressFilter = true;
+            FilterType.SelectedIndex = 0;
+            _suppressFilter = false;
+
             RestoreAccount();
             RefreshInstalled();
             try
             {
                 _remote = await VersionService.GetManifestAsync();
-                RemoteList.ItemsSource = _remote.Select(v => v.Id).ToList();
-                if (App.AutoPage == "download" && _remote.Count > 0) RemoteList.SelectedIndex = 0;
+                ApplyRemoteFilter();
             }
             catch (Exception ex)
             {
@@ -57,7 +68,7 @@ namespace YCL
                 var target = _installed.FirstOrDefault(v => v.Id.Equals(App.AutoLaunchId, StringComparison.OrdinalIgnoreCase));
                 if (target != null)
                 {
-                    VersionList.SelectedItem = target;
+                    SelectVersion(target.Id);
                     await Task.Delay(300);
                     await DoLaunchAsync(target);
                 }
@@ -130,7 +141,7 @@ namespace YCL
         private async void MsLogin_Click(object sender, RoutedEventArgs e)
         {
             var clientId = Config.Current.MsClientId;
-            if (string.IsNullOrWhiteSpace(clientId) || clientId.Contains("在这里"))
+            if (string.IsNullOrWhiteSpace(clientId))
             {
                 MessageBox.Show(this,
                     "还没有填写微软登录的 ClientId。\n\n请到「设置」页填写 Azure 应用的「应用程序(客户端) ID」，保存后再试。\n\n如果只想玩单机，用「离线登录」即可。",
@@ -139,7 +150,7 @@ namespace YCL
             }
 
             _loginCts = new CancellationTokenSource();
-            DeviceCodeInfo code = null;
+            DeviceCodeInfo code;
             Window dialog = null;
             try
             {
@@ -212,23 +223,31 @@ namespace YCL
             Config.Save();
         }
 
-        // ---------- 启动 ----------
+        // ---------- 版本列表 ----------
         private void RefreshInstalled()
         {
             _installed = VersionService.ScanInstalled();
-            VersionList.ItemsSource = _installed;
-            if (_installed.Count > 0)
+            var items = _installed.Select(v => VersionItem.FromVersion(v, true)).ToList();
+            VersionList.ItemsSource = items;
+            if (items.Count > 0)
             {
                 var last = Config.Current.LastVersion;
-                VersionList.SelectedItem = _installed.FirstOrDefault(v => v.Id == last) ?? _installed[0];
+                var target = items.FirstOrDefault(i => i.Id == last) ?? items[0];
+                VersionList.SelectedItem = target;
             }
             Log.Info($"本地已安装 {_installed.Count} 个版本");
         }
 
+        private void SelectVersion(string id)
+        {
+            var item = (VersionList.ItemsSource as List<VersionItem>)?.FirstOrDefault(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (item != null) VersionList.SelectedItem = item;
+        }
+
         private async void Launch_Click(object sender, RoutedEventArgs e)
         {
-            var version = VersionList.SelectedItem as McVersion;
-            await DoLaunchAsync(version);
+            var item = VersionList.SelectedItem as VersionItem;
+            await DoLaunchAsync(item?.Version);
         }
 
         private async Task DoLaunchAsync(McVersion version)
@@ -253,7 +272,8 @@ namespace YCL
                 Config.Save();
 
                 var java = await Task.Run(() => JavaFinder.Best(version.JavaVersion > 0 ? version.JavaVersion : 8));
-                if (java == null) throw new Exception($"这个版本需要 Java {version.JavaVersion} 或更高版本，但本机没有找到。\n请安装对应版本的 JDK，或在设置页指定 java.exe 的路径。");
+                if (java == null)
+                    throw new Exception($"这个版本需要 Java {version.JavaVersion} 或更高版本，但本机没有找到。\n请安装对应版本的 JDK，或在设置页指定 java.exe 的路径。");
                 Log.Info("使用 Java：" + java);
 
                 Launcher.Launch(version, _account, java);
@@ -277,12 +297,47 @@ namespace YCL
         }
 
         // ---------- 下载 ----------
+        private void ApplyRemoteFilter()
+        {
+            var filterIndex = FilterType.SelectedIndex;
+            var keyword = (FilterText.Text ?? "").Trim();
+            var list = _remote.Where(e =>
+            {
+                if (filterIndex == 1 && !e.Type.Equals("release", StringComparison.OrdinalIgnoreCase)) return false;
+                if (filterIndex == 2 && !e.Type.Equals("snapshot", StringComparison.OrdinalIgnoreCase)) return false;
+                if (filterIndex == 3 && !(e.Type.StartsWith("old", StringComparison.OrdinalIgnoreCase))) return false;
+                if (keyword.Length > 0 && e.Id.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) < 0) return false;
+                return true;
+            }).Select(VersionItem.FromRemote).ToList();
+
+            RemoteList.ItemsSource = list;
+            if (list.Count > 0 && RemoteList.SelectedItem == null) RemoteList.SelectedIndex = 0;
+            else if (list.Count == 0)
+            {
+                RemoteTitle.Text = "没有匹配的版本";
+                RemoteInfo.Text = "换个筛选条件或关键词再试试。";
+                InstallButton.IsEnabled = false;
+            }
+        }
+
+        private void FilterType_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressFilter || !IsLoaded) return;
+            ApplyRemoteFilter();
+        }
+
+        private void FilterText_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_suppressFilter || !IsLoaded) return;
+            ApplyRemoteFilter();
+        }
+
         private async void RefreshManifest_Click(object sender, RoutedEventArgs e)
         {
             try
             {
                 _remote = await VersionService.GetManifestAsync(true);
-                RemoteList.ItemsSource = _remote.Select(v => v.Id).ToList();
+                ApplyRemoteFilter();
             }
             catch (Exception ex)
             {
@@ -292,12 +347,11 @@ namespace YCL
 
         private async void RemoteList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            var id = RemoteList.SelectedItem as string;
-            if (string.IsNullOrEmpty(id)) return;
-            var entry = _remote.FirstOrDefault(v => v.Id == id);
-            if (entry == null) return;
+            var item = RemoteList.SelectedItem as VersionItem;
+            if (item == null) return;
+            var entry = _remote.FirstOrDefault(v => v.Id == item.Id) ?? new VersionEntry { Id = item.Id, Type = item.Type };
             RemoteTitle.Text = entry.Id;
-            var installed = _installed.Any(v => v.Id == entry.Id);
+            var installed = _installed.Any(v => v.Id.Equals(entry.Id, StringComparison.OrdinalIgnoreCase));
             RemoteInfo.Text = $"类型：{entry.Type}\n发布时间：{entry.ReleaseTime:yyyy-MM-dd HH:mm}\n\n" +
                               (installed ? "本版本已安装，可直接在「启动」页运行。" : "点击下方「安装」下载这个版本。");
             InstallButton.IsEnabled = !installed;
@@ -307,26 +361,14 @@ namespace YCL
 
         private async void Install_Click(object sender, RoutedEventArgs e)
         {
-            var id = RemoteList.SelectedItem as string;
-            if (string.IsNullOrEmpty(id)) return;
+            var item = RemoteList.SelectedItem as VersionItem;
+            if (item == null) return;
             InstallButton.IsEnabled = false;
-            InstallProgress.Visibility = Visibility.Visible;
-            InstallProgress.Value = 0;
-            DownloadLog.Clear();
-            var progress = new Progress<InstallProgress>(p =>
-            {
-                InstallProgress.Value = p.Percent;
-                if (!string.IsNullOrEmpty(p.Detail))
-                    DownloadLog.AppendText($"{p.Stage}：{p.Detail}（{p.Percent:P0}）\r\n");
-                else
-                    DownloadLog.AppendText($"{p.Stage} {p.Percent:P0}\r\n");
-                DownloadLog.ScrollToEnd();
-            });
-
+            BeginProgress();
             try
             {
-                Log.Info("开始安装：" + id);
-                await Installer.InstallAsync(id, progress);
+                Log.Info("开始安装：" + item.Id);
+                await Installer.InstallAsync(item.Id, CreateProgress());
                 DownloadLog.AppendText("安装完成。\r\n");
                 RefreshInstalled();
                 InstallButton.Content = "已安装";
@@ -340,23 +382,33 @@ namespace YCL
             finally
             {
                 InstallButton.IsEnabled = true;
-                InstallProgress.Visibility = Visibility.Collapsed;
+                EndProgress();
             }
         }
 
         // ---------- 加载器 ----------
         private string SelectedLoaderType()
-            => (LoaderType.SelectedItem as ComboBoxItem)?.Tag as string ?? LoaderInstaller.Fabric;
+        {
+            switch (LoaderType.SelectedIndex)
+            {
+                case 1: return LoaderInstaller.Forge;
+                case 2: return LoaderInstaller.OptiFine;
+                default: return LoaderInstaller.Fabric;
+            }
+        }
 
         private async void LoaderType_SelectionChanged(object sender, SelectionChangedEventArgs e)
-            => await ReloadLoaderVersionsAsync();
+        {
+            if (!IsLoaded) return;
+            await ReloadLoaderVersionsAsync();
+        }
 
         private async Task ReloadLoaderVersionsAsync()
         {
             LoaderVersion.ItemsSource = null;
             LoaderInstallBtn.IsEnabled = false;
-            var mcId = RemoteList.SelectedItem as string;
-            if (string.IsNullOrEmpty(mcId)) return;
+            var item = RemoteList.SelectedItem as VersionItem;
+            if (item == null) return;
             try
             {
                 var type = SelectedLoaderType();
@@ -368,12 +420,12 @@ namespace YCL
                     return;
                 }
                 var list = type == LoaderInstaller.Fabric
-                    ? await LoaderInstaller.GetFabricLoadersAsync(mcId)
-                    : await LoaderInstaller.GetForgeVersionsAsync(mcId);
+                    ? await LoaderInstaller.GetFabricLoadersAsync(item.Id)
+                    : await LoaderInstaller.GetForgeVersionsAsync(item.Id);
                 LoaderVersion.ItemsSource = list;
                 if (list.Count > 0) LoaderVersion.SelectedIndex = 0;
                 LoaderInstallBtn.IsEnabled = list.Count > 0;
-                if (list.Count == 0) Log.Warn($"{mcId} 没有找到可用的 {type} 版本");
+                if (list.Count == 0) Log.Warn($"{item.Id} 没有找到可用的 {type} 版本");
             }
             catch (Exception ex)
             {
@@ -383,11 +435,11 @@ namespace YCL
 
         private async void InstallLoader_Click(object sender, RoutedEventArgs e)
         {
-            var mcId = RemoteList.SelectedItem as string;
-            if (string.IsNullOrEmpty(mcId)) return;
-            if (!_installed.Any(v => v.Id.Equals(mcId, StringComparison.OrdinalIgnoreCase)))
+            var item = RemoteList.SelectedItem as VersionItem;
+            if (item == null) return;
+            if (!_installed.Any(v => v.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase)))
             {
-                MessageBox.Show(this, $"请先在「安装」里装好 {mcId} 的原版，再装模组加载器。", "YCL");
+                MessageBox.Show(this, $"请先在「安装」里装好 {item.Id} 的原版，再装模组加载器。", "YCL");
                 return;
             }
 
@@ -401,33 +453,22 @@ namespace YCL
             }
 
             LoaderInstallBtn.IsEnabled = false;
-            InstallProgress.Visibility = Visibility.Visible;
-            InstallProgress.Value = 0;
-            DownloadLog.Clear();
-            var progress = new Progress<InstallProgress>(p =>
-            {
-                InstallProgress.Value = p.Percent;
-                DownloadLog.AppendText(string.IsNullOrEmpty(p.Detail)
-                    ? $"{p.Stage} {p.Percent:P0}\r\n"
-                    : $"{p.Stage}：{p.Detail}（{p.Percent:P0}）\r\n");
-                DownloadLog.ScrollToEnd();
-            });
-
+            BeginProgress();
             try
             {
                 var java = await Task.Run(() => JavaFinder.Best(8));
+                var loaderVersion = LoaderVersion.SelectedItem as string;
                 string id;
                 if (type == LoaderInstaller.Fabric)
-                    id = await LoaderInstaller.InstallFabricAsync(mcId, LoaderVersion.SelectedItem as string, progress);
+                    id = await LoaderInstaller.InstallFabricAsync(item.Id, loaderVersion, CreateProgress());
                 else if (type == LoaderInstaller.Forge)
-                    id = await LoaderInstaller.InstallForgeAsync(mcId, LoaderVersion.SelectedItem as string, java, progress);
+                    id = await LoaderInstaller.InstallForgeAsync(item.Id, loaderVersion, java, CreateProgress());
                 else
-                    id = await LoaderInstaller.InstallOptiFineAsync(installerJar, java, progress);
+                    id = await LoaderInstaller.InstallOptiFineAsync(installerJar, java, CreateProgress());
 
                 DownloadLog.AppendText("安装完成：" + id + "\r\n");
                 RefreshInstalled();
-                var target = _installed.FirstOrDefault(v => v.Id == id);
-                if (target != null) VersionList.SelectedItem = target;
+                SelectVersion(id);
             }
             catch (Exception ex)
             {
@@ -438,8 +479,37 @@ namespace YCL
             finally
             {
                 LoaderInstallBtn.IsEnabled = true;
-                InstallProgress.Visibility = Visibility.Collapsed;
+                EndProgress();
             }
+        }
+
+        // ---------- 进度 ----------
+        private void BeginProgress()
+        {
+            InstallProgress.Visibility = Visibility.Visible;
+            InstallProgress.Value = 0;
+            ProgressText.Visibility = Visibility.Visible;
+            ProgressText.Text = "0%";
+            DownloadLog.Clear();
+        }
+
+        private void EndProgress()
+        {
+            InstallProgress.Visibility = Visibility.Collapsed;
+            ProgressText.Visibility = Visibility.Collapsed;
+        }
+
+        private IProgress<InstallProgress> CreateProgress()
+        {
+            return new Progress<InstallProgress>(p =>
+            {
+                InstallProgress.Value = p.Percent;
+                ProgressText.Text = p.Percent.ToString("P0");
+                DownloadLog.AppendText(string.IsNullOrEmpty(p.Detail)
+                    ? $"{p.Stage} {p.Percent:P0}\r\n"
+                    : $"{p.Stage}：{p.Detail}（{p.Percent:P0}）\r\n");
+                DownloadLog.ScrollToEnd();
+            });
         }
 
         // ---------- 设置 ----------
@@ -450,6 +520,7 @@ namespace YCL
             SetJava.Text = s.JavaPath;
             SetMemory.Text = s.MemoryMB.ToString();
             SetMsClient.Text = s.MsClientId;
+            SetSource.ItemsSource = SourceNames;
             SetSource.SelectedIndex = string.Equals(s.DownloadSource, "official", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         }
 
@@ -462,7 +533,7 @@ namespace YCL
                 s.JavaPath = SetJava.Text.Trim();
                 s.MemoryMB = int.TryParse(SetMemory.Text.Trim(), out var mem) ? Math.Max(512, mem) : 2048;
                 s.MsClientId = SetMsClient.Text.Trim();
-                s.DownloadSource = (SetSource.SelectedItem as ComboBoxItem)?.Tag as string ?? "bmclapi";
+                s.DownloadSource = SetSource.SelectedIndex == 1 ? "official" : "bmclapi";
                 Config.Save();
                 JavaFinder.Scan(true);
                 RefreshInstalled();

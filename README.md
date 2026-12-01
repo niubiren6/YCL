@@ -10,6 +10,8 @@ does not bundle or redistribute any Minecraft files.
 
 ![YCL](docs/screenshot.png)
 
+![Download page](docs/screenshot-download.png)
+
 ## Features
 
 - **Version management** — scans local `versions` folders, resolves `inheritsFrom` chains.

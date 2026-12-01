@@ -4,7 +4,8 @@
         Title="YCL" Height="660" Width="1020" MinHeight="560" MinWidth="880"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResize">
-    <Border CornerRadius="14" Background="{StaticResource Bg}" BorderBrush="#E0E0E5" BorderThickness="1" TextElement.Foreground="{StaticResource Ink}">
+    <Border CornerRadius="14" Background="{StaticResource Bg}" BorderBrush="#E0E0E5" BorderThickness="1"
+            TextElement.Foreground="{StaticResource Ink}">
         <Border.Effect>
             <DropShadowEffect BlurRadius="24" ShadowDepth="0" Opacity="0.18" Color="#000000" />
         </Border.Effect>
@@ -41,11 +42,11 @@
                 <!-- 启动页 -->
                 <Grid x:Name="PageLaunch">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="330" />
+                        <ColumnDefinition Width="340" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <Border Background="{StaticResource Card}" CornerRadius="12" Padding="16" Margin="0,0,12,0">
+                    <Border Background="{StaticResource Card}" CornerRadius="14" Padding="16" Margin="0,0,12,0">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
@@ -67,39 +68,17 @@
 
                             <TextBlock Grid.Row="1" Text="已安装版本" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,8" />
 
-                            <ListBox x:Name="VersionList" Grid.Row="2" Background="Transparent" BorderThickness="0" DisplayMemberPath="Id"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                                <ListBox.ItemContainerStyle>
-                                    <Style TargetType="ListBoxItem">
-                                        <Setter Property="Padding" Value="10,8" />
-                                        <Setter Property="Margin" Value="0,0,0,2" />
-                                        <Setter Property="Template">
-                                            <Setter.Value>
-                                                <ControlTemplate TargetType="ListBoxItem">
-                                                    <Border x:Name="bd" Background="Transparent" CornerRadius="8" Padding="{TemplateBinding Padding}">
-                                                        <ContentPresenter />
-                                                    </Border>
-                                                    <ControlTemplate.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter TargetName="bd" Property="Background" Value="#EFEFF2" />
-                                                        </Trigger>
-                                                        <Trigger Property="IsSelected" Value="True">
-                                                            <Setter TargetName="bd" Property="Background" Value="#E5E5EA" />
-                                                        </Trigger>
-                                                    </ControlTemplate.Triggers>
-                                                </ControlTemplate>
-                                            </Setter.Value>
-                                        </Setter>
-                                    </Style>
-                                </ListBox.ItemContainerStyle>
-                            </ListBox>
+                            <ListBox x:Name="VersionList" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ItemTemplate="{StaticResource VersionCard}"
+                                     ItemContainerStyle="{StaticResource CardListItem}" />
 
                             <Button x:Name="LaunchButton" Grid.Row="3" Content="启动游戏" Height="46" Margin="0,12,0,0"
                                     Style="{StaticResource PrimaryButton}" Click="Launch_Click" />
                         </Grid>
                     </Border>
 
-                    <Border Grid.Column="1" Background="{StaticResource Card}" CornerRadius="12" Padding="16">
+                    <Border Grid.Column="1" Background="{StaticResource Card}" CornerRadius="14" Padding="16">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
@@ -108,7 +87,7 @@
                             <TextBlock Text="日志" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
                             <TextBox x:Name="LogBox" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                     FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" BorderThickness="0" Background="#FAFAFB" />
+                                     FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" Background="#FAFAFB" />
                         </Grid>
                     </Border>
                 </Grid>
@@ -116,46 +95,32 @@
                 <!-- 下载页 -->
                 <Grid x:Name="PageDownload" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="330" />
+                        <ColumnDefinition Width="340" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <Border Background="{StaticResource Card}" CornerRadius="12" Padding="16" Margin="0,0,12,0">
+                    <Border Background="{StaticResource Card}" CornerRadius="14" Padding="16" Margin="0,0,12,0">
                         <Grid>
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition />
                             </Grid.RowDefinitions>
                             <TextBlock Text="可安装版本" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <ListBox x:Name="RemoteList" Grid.Row="1" Background="Transparent" BorderThickness="0"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="RemoteList_SelectionChanged">
-                                <ListBox.ItemContainerStyle>
-                                    <Style TargetType="ListBoxItem">
-                                        <Setter Property="Padding" Value="10,8" />
-                                        <Setter Property="Template">
-                                            <Setter.Value>
-                                                <ControlTemplate TargetType="ListBoxItem">
-                                                    <Border x:Name="bd" Background="Transparent" CornerRadius="8" Padding="{TemplateBinding Padding}">
-                                                        <ContentPresenter />
-                                                    </Border>
-                                                    <ControlTemplate.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter TargetName="bd" Property="Background" Value="#EFEFF2" />
-                                                        </Trigger>
-                                                        <Trigger Property="IsSelected" Value="True">
-                                                            <Setter TargetName="bd" Property="Background" Value="#E5E5EA" />
-                                                        </Trigger>
-                                                    </ControlTemplate.Triggers>
-                                                </ControlTemplate>
-                                            </Setter.Value>
-                                        </Setter>
-                                    </Style>
-                                </ListBox.ItemContainerStyle>
-                            </ListBox>
+                            <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                                <ComboBox x:Name="FilterType" Width="116" SelectionChanged="FilterType_SelectionChanged" />
+                                <TextBox x:Name="FilterText" Width="170" Margin="8,0,0,0" ToolTip="按版本号搜索"
+                                         TextChanged="FilterText_TextChanged" />
+                            </StackPanel>
+                            <ListBox x:Name="RemoteList" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ItemTemplate="{StaticResource VersionCard}"
+                                     ItemContainerStyle="{StaticResource CardListItem}"
+                                     SelectionChanged="RemoteList_SelectionChanged" />
                         </Grid>
                     </Border>
 
-                    <Border Grid.Column="1" Background="{StaticResource Card}" CornerRadius="12" Padding="20">
+                    <Border Grid.Column="1" Background="{StaticResource Card}" CornerRadius="14" Padding="20">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
@@ -168,16 +133,16 @@
                             <StackPanel Grid.Row="2" Margin="0,20,0,0">
                                 <TextBlock Text="安装模组加载器" FontSize="14" FontWeight="SemiBold" />
                                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                    <ComboBox x:Name="LoaderType" Width="150" SelectionChanged="LoaderType_SelectionChanged">
-                                        <ComboBoxItem Content="Fabric" Tag="fabric" />
-                                        <ComboBoxItem Content="Forge" Tag="forge" />
-                                        <ComboBoxItem Content="OptiFine（选择本地安装包）" Tag="optifine" />
-                                    </ComboBox>
+                                    <ComboBox x:Name="LoaderType" Width="150" SelectionChanged="LoaderType_SelectionChanged" />
                                     <ComboBox x:Name="LoaderVersion" Width="190" Margin="8,0,0,0" />
                                     <Button x:Name="LoaderInstallBtn" Content="安装加载器" Style="{StaticResource GhostButton}"
                                             Click="InstallLoader_Click" Margin="8,0,0,0" IsEnabled="False" />
                                 </StackPanel>
-                                <ProgressBar x:Name="InstallProgress" Value="0" Maximum="1" Visibility="Collapsed" Margin="0,14,0,0" />
+                                <Grid Margin="0,16,0,0">
+                                    <ProgressBar x:Name="InstallProgress" Style="{StaticResource RoundedProgress}" Maximum="1" Visibility="Collapsed" />
+                                    <TextBlock x:Name="ProgressText" Text="" FontSize="11" Foreground="{StaticResource Ink2}"
+                                               HorizontalAlignment="Right" Margin="0,0,0,-18" />
+                                </Grid>
                                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                     <Button x:Name="InstallButton" Content="安装" Style="{StaticResource PrimaryButton}" Click="Install_Click" IsEnabled="False" />
                                     <Button Content="刷新清单" Style="{StaticResource GhostButton}" Click="RefreshManifest_Click" Margin="10,0,0,0" />
@@ -185,14 +150,14 @@
                             </StackPanel>
                             <TextBox x:Name="DownloadLog" Grid.Row="3" Margin="0,16,0,0" IsReadOnly="True" AcceptsReturn="True"
                                      VerticalScrollBarVisibility="Auto" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
-                                     BorderThickness="0" Background="#FAFAFB" />
+                                     Background="#FAFAFB" />
                         </Grid>
                     </Border>
                 </Grid>
 
                 <!-- 设置页 -->
                 <Grid x:Name="PageSettings" Visibility="Collapsed">
-                    <Border Background="{StaticResource Card}" CornerRadius="12" Padding="24">
+                    <Border Background="{StaticResource Card}" CornerRadius="14" Padding="24">
                         <StackPanel>
                             <TextBlock Text="设置" FontSize="20" FontWeight="SemiBold" />
                             <TextBlock Text=".minecraft 路径（留空使用 %APPDATA%\.minecraft）" Margin="0,20,0,6" Foreground="{StaticResource Ink2}" />
@@ -202,10 +167,7 @@
                             <TextBlock Text="最大内存（MB）" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
                             <TextBox x:Name="SetMemory" Width="160" HorizontalAlignment="Left" />
                             <TextBlock Text="下载源" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
-                            <ComboBox x:Name="SetSource" Width="200" HorizontalAlignment="Left">
-                                <ComboBoxItem Content="BMCLAPI 镜像（推荐）" Tag="bmclapi" />
-                                <ComboBoxItem Content="Mojang 官方源" Tag="official" />
-                            </ComboBox>
+                            <ComboBox x:Name="SetSource" Width="220" HorizontalAlignment="Left" />
                             <TextBlock Text="微软登录 ClientId（Azure 应用的应用程序 ID）" Margin="0,14,0,6" Foreground="{StaticResource Ink2}" />
                             <TextBox x:Name="SetMsClient" />
                             <StackPanel Orientation="Horizontal" Margin="0,22,0,0">
