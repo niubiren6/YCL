@@ -68,7 +68,7 @@ namespace YCL
             CategoryList.SelectedIndex = 0;
 
             RestoreAccount();
-            RefreshInstalled();
+            await RefreshInstalledAsync();
             try
             {
                 _remote = await VersionService.GetManifestAsync();
@@ -270,9 +270,9 @@ namespace YCL
         }
 
         // ---------- 版本列表 ----------
-        private void RefreshInstalled()
+        private async Task RefreshInstalledAsync()
         {
-            _installed = VersionService.ScanInstalled();
+            _installed = await Task.Run(() => VersionService.ScanInstalled());
             var items = _installed.Select(v => VersionItem.FromVersion(v, true)).ToList();
             VersionList.ItemsSource = items;
             if (items.Count > 0)
@@ -473,7 +473,7 @@ namespace YCL
                 Log.Info("开始安装：" + item.Id);
                 await Installer.InstallAsync(item.Id, CreateProgress(InstallProgress, InstallProgressText, DownloadLog));
                 DownloadLog.AppendText("安装完成。\r\n");
-                RefreshInstalled();
+                await RefreshInstalledAsync();
                 InstallButton.Content = "已安装";
             }
             catch (Exception ex)
@@ -570,7 +570,7 @@ namespace YCL
                     id = await LoaderInstaller.InstallOptiFineAsync(installerJar, java, CreateProgress(InstallProgress, InstallProgressText, DownloadLog));
 
                 DownloadLog.AppendText("安装完成：" + id + "\r\n");
-                RefreshInstalled();
+                await RefreshInstalledAsync();
                 SelectVersion(id);
             }
             catch (Exception ex)
@@ -712,7 +712,7 @@ namespace YCL
                 {
                     var id = await ResourceInstaller.InstallModpackAsync(_currentProject, version, CreateProgress(ResProgress, ResProgressText, ResLog));
                     ResLog.AppendText("整合包安装完成：" + id + "\r\n");
-                    RefreshInstalled();
+                    await RefreshInstalledAsync();
                     SelectVersion(id);
                     ResHint.Text = "已安装为版本：" + id;
                 }
@@ -777,7 +777,7 @@ namespace YCL
             SetSource.SelectedIndex = string.Equals(s.DownloadSource, "official", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         }
 
-        private void SaveSettings_Click(object sender, RoutedEventArgs e)
+        private async void SaveSettings_Click(object sender, RoutedEventArgs e)
         {
             try
             {
@@ -788,8 +788,8 @@ namespace YCL
                 s.MsClientId = SetMsClient.Text.Trim();
                 s.DownloadSource = SetSource.SelectedIndex == 1 ? "official" : "bmclapi";
                 Config.Save();
-                JavaFinder.Scan(true);
-                RefreshInstalled();
+                await Task.Run(() => JavaFinder.Scan(true));
+                await RefreshInstalledAsync();
                 SaveHint.Text = "已保存";
                 Log.Info("设置已保存");
             }

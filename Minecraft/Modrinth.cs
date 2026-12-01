@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -53,10 +54,22 @@ namespace YCL.Minecraft
         public static async Task<List<ResourceProject>> SearchAsync(string projectType, string query, int limit = 20,
             string sortIndex = "relevance", CancellationToken ct = default)
         {
-            var q = Uri.EscapeDataString(query ?? "");
-            var facets = Uri.EscapeDataString($"[[\"project_type:{projectType}\"]]");
-            var url = $"{Base}/search?query={q}&facets={facets}&limit={limit}&index={sortIndex}";
-            var json = await Downloader.GetJsonAsync(url, ct).ConfigureAwait(false);
+            var cacheKey = $"search|{projectType}|{query}|{sortIndex}|{limit}";
+            var sw = Stopwatch.StartNew();
+            var cached = Cache.GetText(cacheKey, TimeSpan.FromMinutes(10));
+            var json = cached != null ? JObject.Parse(cached) : null;
+            if (json != null)
+            {
+                Log.Info($"Modrinth 搜索「{query}」({projectType})：命中缓存");
+            }
+            else
+            {
+                var q = Uri.EscapeDataString(query ?? "");
+                var facets = Uri.EscapeDataString($"[[\"project_type:{projectType}\"]]");
+                var url = $"{Base}/search?query={q}&facets={facets}&limit={limit}&index={sortIndex}";
+                json = await Downloader.GetJsonAsync(url, ct).ConfigureAwait(false);
+                Cache.PutText(cacheKey, json.ToString());
+            }
             var list = new List<ResourceProject>();
             foreach (var hit in (json["hits"] as JArray ?? new JArray()).OfType<JObject>())
             {
@@ -72,17 +85,29 @@ namespace YCL.Minecraft
                     ProjectType = projectType
                 });
             }
-            Log.Info($"Modrinth 搜索「{query}」({projectType})：{list.Count} 个结果");
+            Log.Info($"Modrinth 搜索「{query}」({projectType})：{list.Count} 个结果，耗时 {sw.ElapsedMilliseconds} ms");
             return list;
         }
 
         public static async Task<List<ResourceVersion>> GetVersionsAsync(string projectId, string gameVersion = null,
             CancellationToken ct = default)
         {
-            var url = $"{Base}/project/{projectId}/version";
-            if (!string.IsNullOrEmpty(gameVersion))
-                url += "?game_versions=" + Uri.EscapeDataString($"[\"{gameVersion}\"]");
-            var arr = JArray.Parse(await Downloader.GetStringAsync(url, ct).ConfigureAwait(false));
+            var cacheKey = $"versions|{projectId}|{gameVersion}";
+            var cached = Cache.GetText(cacheKey, TimeSpan.FromMinutes(10));
+            JArray arr;
+            if (cached != null)
+            {
+                arr = JArray.Parse(cached);
+            }
+            else
+            {
+                var url = $"{Base}/project/{projectId}/version";
+                if (!string.IsNullOrEmpty(gameVersion))
+                    url += "?game_versions=" + Uri.EscapeDataString($"[\"{gameVersion}\"]");
+                var text = await Downloader.GetStringAsync(url, ct).ConfigureAwait(false);
+                arr = JArray.Parse(text);
+                Cache.PutText(cacheKey, text);
+            }
             var list = new List<ResourceVersion>();
             foreach (var v in arr.OfType<JObject>())
             {

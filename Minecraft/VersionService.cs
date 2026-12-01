@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -33,25 +34,38 @@ namespace YCL.Minecraft
         public static async Task<List<VersionEntry>> GetManifestAsync(bool force = false, CancellationToken ct = default)
         {
             if (_manifest != null && !force) return _manifest;
+
+            // 先读磁盘缓存（2 小时内有效），避免每次启动都重新拉
+            if (!force)
+            {
+                var cachedJson = Cache.GetText("manifest_v2", TimeSpan.FromHours(2));
+                if (cachedJson != null)
+                {
+                    try
+                    {
+                        var parsed = ParseManifest(JObject.Parse(cachedJson));
+                        if (parsed.Count > 0)
+                        {
+                            Log.Info($"版本清单（本地缓存）：{parsed.Count} 个版本");
+                            _manifest = parsed;
+                            return parsed;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
             Exception last = null;
+            var sw = Stopwatch.StartNew();
             foreach (var url in ManifestUrls)
             {
                 try
                 {
                     var json = await Downloader.GetJsonAsync(url, ct).ConfigureAwait(false);
-                    var list = new List<VersionEntry>();
-                    foreach (var v in (json["versions"] as JArray ?? new JArray()).OfType<JObject>())
-                    {
-                        list.Add(new VersionEntry
-                        {
-                            Id = (string)v["id"],
-                            Type = (string)v["type"],
-                            Url = (string)v["url"],
-                            ReleaseTime = DateTime.TryParse((string)v["releaseTime"], out var t) ? t : DateTime.MinValue
-                        });
-                    }
+                    var list = ParseManifest(json);
                     if (list.Count == 0) throw new Exception("版本清单为空");
-                    Log.Info($"版本清单加载成功，共 {list.Count} 个版本（来源：{url}）");
+                    Cache.PutText("manifest_v2", json.ToString());
+                    Log.Info($"版本清单加载成功，共 {list.Count} 个版本（来源：{url}，耗时 {sw.ElapsedMilliseconds} ms）");
                     _manifest = list;
                     return list;
                 }
@@ -62,6 +76,22 @@ namespace YCL.Minecraft
                 }
             }
             throw new Exception("无法获取 Minecraft 版本清单，请检查网络。", last);
+        }
+
+        private static List<VersionEntry> ParseManifest(JObject json)
+        {
+            var list = new List<VersionEntry>();
+            foreach (var v in (json["versions"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                list.Add(new VersionEntry
+                {
+                    Id = (string)v["id"],
+                    Type = (string)v["type"],
+                    Url = (string)v["url"],
+                    ReleaseTime = DateTime.TryParse((string)v["releaseTime"], out var t) ? t : DateTime.MinValue
+                });
+            }
+            return list;
         }
 
         /// <summary>扫描本地 versions 目录。</summary>

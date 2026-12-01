@@ -65,7 +65,15 @@ namespace YCL.Minecraft
 
         public static async Task<List<string>> GetForgeVersionsAsync(string mcVersion, CancellationToken ct = default)
         {
-            var xml = await Downloader.GetStringAsync("https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml", ct).ConfigureAwait(false);
+            // Forge 的 maven-metadata.xml 有几 MB，必须缓存（24 小时）
+            var xml = Cache.GetText("forge_maven_metadata", TimeSpan.FromHours(24));
+            if (xml == null)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                xml = await Downloader.GetStringAsync("https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml", ct).ConfigureAwait(false);
+                Cache.PutText("forge_maven_metadata", xml);
+                Log.Info($"Forge 版本列表已更新，耗时 {sw.ElapsedMilliseconds} ms");
+            }
             var list = new List<string>();
             foreach (Match m in Regex.Matches(xml, "<version>([^<]+)</version>"))
             {
