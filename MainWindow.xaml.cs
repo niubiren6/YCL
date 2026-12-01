@@ -99,6 +99,7 @@ namespace YCL
                 else if (App.AutoPage == "mods" || App.AutoPage == "vsetup") { ShowPage(PageVersionSetup); LoadVersionSetup(); }
                 else if (App.AutoPage == "vselect") ShowPage(PageVersionSelect);
                 else if (App.AutoPage == "tasks") NavTasks_Click(null, null);
+                else if (App.AutoPage == "saves") NavSaves_Click(null, null);
             }
 
             if (!string.IsNullOrEmpty(App.AutoCategory))
@@ -210,11 +211,115 @@ namespace YCL
             PageVersionSelect.Visibility = page == PageVersionSelect ? Visibility.Visible : Visibility.Collapsed;
             PageVersionSetup.Visibility = page == PageVersionSetup ? Visibility.Visible : Visibility.Collapsed;
             PageTasks.Visibility = page == PageTasks ? Visibility.Visible : Visibility.Collapsed;
+            PageSaves.Visibility = page == PageSaves ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void NavLaunch_Click(object sender, RoutedEventArgs e) => ShowPage(PageLaunch);
         private void NavDownload_Click(object sender, RoutedEventArgs e) => ShowPage(PageDownload);
         private void NavSettings_Click(object sender, RoutedEventArgs e) => ShowPage(PageSettings);
+
+        private void NavSaves_Click(object sender, RoutedEventArgs e)
+        {
+            ShowPage(PageSaves);
+            SavesVersionList.ItemsSource = VersionSelectList.ItemsSource;
+            var current = (VersionSelectList.ItemsSource as System.Collections.Generic.List<VersionItem>)?
+                .FirstOrDefault(i => _currentVersion != null && i.Id == _currentVersion.Id);
+            if (current != null) SavesVersionList.SelectedItem = current;
+            else if (SavesVersionList.SelectedItem == null) SavesVersionList.SelectedIndex = 0;
+            else LoadSaves();
+        }
+
+        private void SavesVersionList_SelectionChanged(object sender, SelectionChangedEventArgs e) => LoadSaves();
+
+        private void LoadSaves()
+        {
+            try
+            {
+                var item = SavesVersionList.SelectedItem as VersionItem;
+                if (item?.Version == null)
+                {
+                    SavesStatus.Text = "先选择一个版本";
+                    SavesList.ItemsSource = null;
+                    return;
+                }
+                var folder = SavesService.SavesFolder(item.Version);
+                SavesPathText.Text = "存档目录：" + folder;
+                var saves = SavesService.List(item.Version);
+                SavesList.ItemsSource = saves;
+                SavesStatus.Text = saves.Count == 0 ? "还没有存档" : $"共 {saves.Count} 个存档";
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "读取存档失败");
+                SavesStatus.Text = "读取失败：" + ex.Message;
+            }
+        }
+
+        private void SavesRefresh_Click(object sender, RoutedEventArgs e) => LoadSaves();
+
+        private void SavesOpenFolder_Click(object sender, RoutedEventArgs e)
+        {
+            var item = SavesVersionList.SelectedItem as VersionItem;
+            if (item?.Version == null) return;
+            try
+            {
+                var folder = SavesService.SavesFolder(item.Version);
+                Directory.CreateDirectory(folder);
+                Process.Start("explorer.exe", "\"" + folder + "\"");
+            }
+            catch (Exception ex) { Log.Error(ex, "打开存档目录失败"); }
+        }
+
+        private void SavesBackup_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = SavesList.SelectedItems.OfType<LocalSave>().ToList();
+            if (selected.Count == 0)
+            {
+                SavesStatus.Text = "先选中要备份的存档";
+                return;
+            }
+            var done = 0;
+            foreach (var save in selected)
+            {
+                try { SavesService.Backup(save); done++; }
+                catch (Exception ex) { Log.Error(ex, "备份存档失败：" + save.Name); }
+            }
+            SavesStatus.Text = $"已备份 {done}/{selected.Count} 个存档到 YCL\\backups";
+        }
+
+        private void SavesImport_Click(object sender, RoutedEventArgs e)
+        {
+            var item = SavesVersionList.SelectedItem as VersionItem;
+            if (item?.Version == null) return;
+            var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "存档压缩包|*.zip", Title = "导入存档" };
+            if (dialog.ShowDialog(this) != true) return;
+            try
+            {
+                var path = SavesService.Import(item.Version, dialog.FileName);
+                LoadSaves();
+                SavesStatus.Text = "已导入：" + System.IO.Path.GetFileName(path);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "导入存档失败");
+                MessageBox.Show(this, ex.Message, "导入失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void SavesDelete_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = SavesList.SelectedItems.OfType<LocalSave>().ToList();
+            if (selected.Count == 0) return;
+            if (MessageBox.Show(this, $"确定删除 {selected.Count} 个存档？此操作不可恢复。", "删除存档",
+                    MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+            foreach (var save in selected)
+            {
+                try { SavesService.Delete(save); }
+                catch (Exception ex) { Log.Error(ex, "删除存档失败：" + save.Name); }
+            }
+            LoadSaves();
+            SavesStatus.Text = "已删除";
+        }
 
         private void NavTasks_Click(object sender, RoutedEventArgs e)
         {
@@ -769,8 +874,21 @@ namespace YCL
                     }
                     return JavaFinder.Best(version.JavaVersion > 0 ? version.JavaVersion : 8);
                 });
+
                 if (java == null)
-                    throw new Exception($"这个版本需要 Java {version.JavaVersion} 或更高版本，但本机没有找到。\n请安装对应版本的 JDK，或在设置页指定 java.exe 的路径。");
+                {
+                    // 缺 Java 时自动下载 Mojang 运行时（文档 §7.3）
+                    var required = version.JavaVersion > 0 ? version.JavaVersion : 8;
+                    Log.Warn($"没有找到 Java {required}+，尝试自动下载运行时");
+                    var javaPath = await JavaRuntime.EnsureAsync(required, new Progress<InstallProgress>(p =>
+                    {
+                        LaunchSubText.Text = $"{p.Stage} {p.Percent:P0}";
+                    }));
+                    if (!string.IsNullOrEmpty(javaPath)) java = JavaFinder.Probe(javaPath);
+                }
+
+                if (java == null)
+                    throw new Exception($"这个版本需要 Java {version.JavaVersion} 或更高版本，自动下载也没有成功。\n请安装对应版本的 JDK，或在设置页指定 java.exe 的路径。");
                 Log.Info("使用 Java：" + java);
 
                 Launcher.Launch(version, _account, java);

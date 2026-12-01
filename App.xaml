@@ -400,5 +400,20 @@
                 <TextBlock Text="{Binding Path}" FontSize="11" Foreground="{StaticResource Ink2}" TextTrimming="CharacterEllipsis" />
             </StackPanel>
         </DataTemplate>
+        <!-- 存档行 -->
+        <DataTemplate x:Key="SaveRow">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="{Binding Name}" FontSize="13.5" TextTrimming="CharacterEllipsis" />
+                    <TextBlock FontSize="11" Foreground="{StaticResource Ink2}" Margin="0,2,0,0">
+                        <Run Text="{Binding SizeText, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding LastPlayedText, Mode=OneWay}" />
+                    </TextBlock>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
     </Application.Resources>
 </Application>
