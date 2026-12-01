@@ -49,6 +49,7 @@ namespace YCL
         };
 
         private List<ResourceProject> _projects = new List<ResourceProject>();
+        private List<LocalMod> _localMods = new List<LocalMod>();
         private ResourceProject _currentProject;
         private List<ResourceVersion> _projectVersions = new List<ResourceVersion>();
 
@@ -281,6 +282,7 @@ namespace YCL
                 var folder = ModService.ModsFolder(_currentVersion);
                 ModsPathText.Text = "mods 目录：" + folder;
                 var mods = ModService.List(_currentVersion);
+                _localMods = mods;
                 ModList.ItemsSource = mods;
                 var enabled = mods.Count(m => m.Enabled);
                 ModStatus.Text = $"{mods.Count} 个文件（启用 {enabled} / 禁用 {mods.Count - enabled}）";
@@ -334,6 +336,64 @@ namespace YCL
         }
 
         private void ModRefresh_Click(object sender, RoutedEventArgs e) => LoadMods();
+
+        private void ModSelectAll_Click(object sender, RoutedEventArgs e) => ModList.SelectAll();
+
+        private async void ModCheck_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentVersion == null) return;
+            if (_localMods.Count == 0)
+            {
+                ModStatus.Text = "mods 目录里没有 jar 文件";
+                return;
+            }
+            ModStatus.Text = "正在检查更新…";
+            try
+            {
+                var loader = LoaderName(_currentVersion.Id);
+                var count = await ModService.CheckUpdatesAsync(_localMods, _currentVersion.Id, loader);
+                ModStatus.Text = count == 0
+                    ? $"{_localMods.Count} 个 Mod，全部已是最新"
+                    : $"{_localMods.Count} 个 Mod，其中 {count} 个可更新（选中后点「更新所选」）";
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "检查 Mod 更新失败");
+                ModStatus.Text = "检查失败：" + ex.Message;
+            }
+        }
+
+        private async void ModUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            var selected = ModList.SelectedItems.OfType<LocalMod>().Where(m => m.Update != null).ToList();
+            if (selected.Count == 0)
+            {
+                ModStatus.Text = "没有可更新的条目：先点「检查更新」，再选中要更新的 Mod";
+                return;
+            }
+
+            var ok = 0;
+            foreach (var mod in selected)
+            {
+                try
+                {
+                    var update = mod.Update;
+                    if (string.IsNullOrEmpty(update?.DownloadUrl)) continue;
+                    ModStatus.Text = $"正在更新 {mod.Name} → {update.VersionNumber}…";
+                    var folder = Path.GetDirectoryName(mod.FullPath);
+                    var target = Path.Combine(folder, Path.GetFileName(string.IsNullOrEmpty(update.FileName) ? mod.Name : update.FileName));
+                    await Downloader.DownloadAsync(update.DownloadUrl, target, update.Sha1, update.Size);
+                    ModService.Delete(mod);
+                    ok++;
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex, "更新 Mod 失败：" + mod.Name);
+                }
+            }
+            LoadMods();
+            ModStatus.Text = $"已更新 {ok}/{selected.Count} 个 Mod";
+        }
 
         // ---------- 账号 ----------
         private void RestoreAccount()

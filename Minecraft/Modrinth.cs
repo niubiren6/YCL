@@ -34,6 +34,17 @@ namespace YCL.Minecraft
         public string ProjectType { get; set; }
     }
 
+    public class ModUpdate
+    {
+        public string ProjectId { get; set; }
+        public string VersionId { get; set; }
+        public string VersionNumber { get; set; }
+        public string FileName { get; set; }
+        public string DownloadUrl { get; set; }
+        public string Sha1 { get; set; }
+        public long Size { get; set; }
+    }
+
     public class ResourceDependency
     {
         public string ProjectId { get; set; }
@@ -181,6 +192,60 @@ namespace YCL.Minecraft
             return ParseVersion(json);
         }
 
+        /// <summary>批量查询哈希对应的版本（Modrinth /version_files）。</summary>
+        public static async Task<Dictionary<string, ModUpdate>> PostVersionFilesAsync(IEnumerable<string> hashes,
+            CancellationToken ct = default)
+        {
+            var json = new JObject
+            {
+                ["hashes"] = new JArray(hashes),
+                ["algorithm"] = "sha1"
+            };
+            var response = await Downloader.PostJsonAsync(Base + "/version_files", json.ToString(), ct).ConfigureAwait(false);
+            return ParseVersionFileMap(response);
+        }
+
+        /// <summary>批量查询哈希对应的最新兼容版本（Modrinth /version_files/update）。</summary>
+        public static async Task<Dictionary<string, ModUpdate>> PostVersionFilesUpdateAsync(IEnumerable<string> hashes,
+            IEnumerable<string> loaders, IEnumerable<string> gameVersions, CancellationToken ct = default)
+        {
+            var json = new JObject
+            {
+                ["hashes"] = new JArray(hashes),
+                ["algorithm"] = "sha1"
+            };
+            var loaderList = loaders?.Where(l => !string.IsNullOrEmpty(l)).ToList();
+            if (loaderList != null && loaderList.Count > 0) json["loaders"] = new JArray(loaderList);
+            var versionList = gameVersions?.Where(v => !string.IsNullOrEmpty(v)).ToList();
+            if (versionList != null && versionList.Count > 0) json["game_versions"] = new JArray(versionList);
+
+            var response = await Downloader.PostJsonAsync(Base + "/version_files/update", json.ToString(), ct).ConfigureAwait(false);
+            return ParseVersionFileMap(response);
+        }
+
+        private static Dictionary<string, ModUpdate> ParseVersionFileMap(JObject response)
+        {
+            var map = new Dictionary<string, ModUpdate>(StringComparer.OrdinalIgnoreCase);
+            if (response == null) return map;
+            foreach (var property in response.Properties())
+            {
+                if (!(property.Value is JObject version)) continue;
+                var files = version["files"] as JArray;
+                var file = files?.OfType<JObject>().FirstOrDefault(f => (bool?)f["primary"] == true)
+                           ?? files?.OfType<JObject>().FirstOrDefault();
+                map[property.Name.Replace("-", "").ToLowerInvariant()] = new ModUpdate
+                {
+                    ProjectId = (string)version["project_id"],
+                    VersionId = (string)version["id"],
+                    VersionNumber = (string)version["version_number"],
+                    FileName = (string)file?["filename"],
+                    DownloadUrl = (string)file?["url"],
+                    Sha1 = (string)file?["hashes"]?["sha1"],
+                    Size = (long?)file?["size"] ?? -1
+                };
+            }
+            return map;
+        }
         /// <summary>取项目最新、且适配指定游戏版本/加载器的版本。</summary>
         public static async Task<ResourceVersion> GetBestVersionAsync(string projectId, string gameVersion = null,
             string loader = null, CancellationToken ct = default)

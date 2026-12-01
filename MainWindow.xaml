@@ -240,6 +240,9 @@
                                     <Button Content="启用所选" Style="{StaticResource GhostButton}" Click="ModEnable_Click" />
                                     <Button Content="禁用所选" Style="{StaticResource GhostButton}" Click="ModDisable_Click" Margin="8,0,0,0" />
                                     <Button Content="删除所选" Style="{StaticResource GhostButton}" Click="ModDelete_Click" Margin="8,0,0,0" />
+                                    <Button Content="全选" Style="{StaticResource GhostButton}" Click="ModSelectAll_Click" Margin="8,0,0,0" />
+                                    <Button Content="检查更新" Style="{StaticResource GhostButton}" Click="ModCheck_Click" Margin="8,0,0,0" />
+                                    <Button Content="更新所选" Style="{StaticResource GhostButton}" Click="ModUpdate_Click" Margin="8,0,0,0" />
                                     <Button Content="打开文件夹" Style="{StaticResource GhostButton}" Click="ModOpenFolder_Click" Margin="8,0,0,0" />
                                     <Button Content="刷新" Style="{StaticResource GhostButton}" Click="ModRefresh_Click" Margin="8,0,0,0" />
                                 </StackPanel>

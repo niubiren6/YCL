@@ -69,6 +69,29 @@ namespace YCL.Core
             throw new Exception("请求失败：" + url + "\n" + last?.Message, last);
         }
 
+        /// <summary>POST JSON 并返回解析后的对象（Modrinth 批量查询用）。</summary>
+        public static async Task<JObject> PostJsonAsync(string url, string json, CancellationToken ct = default)
+        {
+            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+            using (var response = await Client.PostAsync(Mirror(url), content, ct).ConfigureAwait(false))
+            {
+                response.EnsureSuccessStatusCode();
+                var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                return JObject.Parse(text);
+            }
+        }
+
+        /// <summary>POST JSON 并返回数组。</summary>
+        public static async Task<JArray> PostJsonArrayAsync(string url, string json, CancellationToken ct = default)
+        {
+            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+            using (var response = await Client.PostAsync(Mirror(url), content, ct).ConfigureAwait(false))
+            {
+                response.EnsureSuccessStatusCode();
+                var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                return JArray.Parse(text);
+            }
+        }
         public static async Task<JObject> GetJsonAsync(string url, CancellationToken ct = default)
             => JObject.Parse(await GetStringAsync(url, ct).ConfigureAwait(false));
 
