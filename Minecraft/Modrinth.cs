@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
+using YCL.Core;
+
+namespace YCL.Minecraft
+{
+    public class ResourceProject
+    {
+        public string Id { get; set; }
+        public string Slug { get; set; }
+        public string Title { get; set; }
+        public string Description { get; set; }
+        public string IconUrl { get; set; }
+        public string Author { get; set; }
+        public long Downloads { get; set; }
+        public string ProjectType { get; set; }
+    }
+
+    public class ResourceVersion
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string VersionNumber { get; set; }
+        public List<string> GameVersions { get; set; } = new List<string>();
+        public List<string> Loaders { get; set; } = new List<string>();
+        public string DownloadUrl { get; set; }
+        public string FileName { get; set; }
+        public string Sha1 { get; set; }
+        public long Size { get; set; }
+        public DateTime Published { get; set; }
+        public string Display => $"{VersionNumber}  ({string.Join("/", GameVersions.Take(3))}{(GameVersions.Count > 3 ? "…" : "")}{(Loaders.Count > 0 ? " · " + string.Join("/", Loaders.Where(l => l != "minecraft")) : "")})";
+    }
+
+    /// <summary>Modrinth 开放 API：搜索项目、取版本、下载文件。</summary>
+    public static class Modrinth
+    {
+        private const string Base = "https://api.modrinth.com/v2";
+
+        public static readonly Dictionary<string, string> Categories = new Dictionary<string, string>
+        {
+            ["mod"] = "Mod",
+            ["modpack"] = "整合包",
+            ["resourcepack"] = "资源包",
+            ["shader"] = "光影包"
+        };
+
+        public static async Task<List<ResourceProject>> SearchAsync(string projectType, string query, int limit = 20,
+            CancellationToken ct = default)
+        {
+            var q = Uri.EscapeDataString(query ?? "");
+            var facets = Uri.EscapeDataString($"[[\"project_type:{projectType}\"]]");
+            var url = $"{Base}/search?query={q}&facets={facets}&limit={limit}&index=relevance";
+            var json = await Downloader.GetJsonAsync(url, ct).ConfigureAwait(false);
+            var list = new List<ResourceProject>();
+            foreach (var hit in (json["hits"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                list.Add(new ResourceProject
+                {
+                    Id = (string)hit["project_id"],
+                    Slug = (string)hit["slug"],
+                    Title = (string)hit["title"],
+                    Description = (string)hit["description"],
+                    IconUrl = (string)hit["icon_url"],
+                    Author = (string)hit["author"],
+                    Downloads = (long?)hit["downloads"] ?? 0,
+                    ProjectType = projectType
+                });
+            }
+            Log.Info($"Modrinth 搜索「{query}」({projectType})：{list.Count} 个结果");
+            return list;
+        }
+
+        public static async Task<List<ResourceVersion>> GetVersionsAsync(string projectId, string gameVersion = null,
+            CancellationToken ct = default)
+        {
+            var url = $"{Base}/project/{projectId}/version";
+            if (!string.IsNullOrEmpty(gameVersion))
+                url += "?game_versions=" + Uri.EscapeDataString($"[\"{gameVersion}\"]");
+            var arr = JArray.Parse(await Downloader.GetStringAsync(url, ct).ConfigureAwait(false));
+            var list = new List<ResourceVersion>();
+            foreach (var v in arr.OfType<JObject>())
+            {
+                var files = v["files"] as JArray;
+                if (files == null || files.Count == 0) continue;
+                var file = files.OfType<JObject>().FirstOrDefault(f => (bool?)f["primary"] == true) ?? files.OfType<JObject>().First();
+                list.Add(new ResourceVersion
+                {
+                    Id = (string)v["id"],
+                    Name = (string)v["name"],
+                    VersionNumber = (string)v["version_number"],
+                    GameVersions = (v["game_versions"] as JArray)?.Select(x => (string)x).ToList() ?? new List<string>(),
+                    Loaders = (v["loaders"] as JArray)?.Select(x => (string)x).ToList() ?? new List<string>(),
+                    DownloadUrl = (string)file["url"],
+                    FileName = (string)file["filename"],
+                    Sha1 = (string)file["hashes"]?["sha1"],
+                    Size = (long?)file["size"] ?? -1,
+                    Published = DateTime.TryParse((string)v["date_published"], out var d) ? d : DateTime.MinValue
+                });
+            }
+            return list.OrderByDescending(v => v.Published).ToList();
+        }
+    }
+}

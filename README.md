@@ -27,6 +27,10 @@ does not bundle or redistribute any Minecraft files.
   - Microsoft accounts via the OAuth 2.0 **device code** flow:
     `devicecode → token → Xbox Live → XSTS → Minecraft Services → profile`.
     The Microsoft refresh token is stored locally so the session can be renewed.
+- **Community resources** — search and download mods, modpacks, resource packs and shaders from the
+  public **Modrinth** API. Files are saved to `mods`, `resourcepacks` or `shaderpacks`;
+  modpacks are installed as isolated instances (the required Fabric/Forge loader is installed
+  automatically and the instance uses its own game directory when it contains `mods`).
 - **Launching** — builds the JVM/game command line from the version JSON (`arguments.jvm/game`,
   legacy `minecraftArguments`), handles `rules`/`features`, extracts legacy natives,
   captures the game's stdout/stderr into the launcher log.

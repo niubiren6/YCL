@@ -25,7 +25,12 @@ namespace YCL
 
         private static readonly string[] LoaderNames = { "Fabric", "Forge", "OptiFine" };
         private static readonly string[] FilterNames = { "全部", "正式版", "快照", "旧版本" };
+        private static readonly string[] CategoryNames = { "原版游戏", "Mod", "整合包", "资源包", "光影包" };
+        private static readonly string[] ResourceTypes = { "", "mod", "modpack", "resourcepack", "shader" };
         private static readonly string[] SourceNames = { "BMCLAPI 镜像（推荐）", "Mojang 官方源" };
+        private List<ResourceProject> _projects = new List<ResourceProject>();
+        private ResourceProject _currentProject;
+        private List<ResourceVersion> _projectVersions = new List<ResourceVersion>();
 
         public MainWindow()
         {
@@ -40,6 +45,8 @@ namespace YCL
             LoadSettingsToUi();
             LoaderType.ItemsSource = LoaderNames;
             LoaderType.SelectedIndex = 0;
+            CategoryType.ItemsSource = CategoryNames;
+            CategoryType.SelectedIndex = 0;
             FilterType.ItemsSource = FilterNames;
             _suppressFilter = true;
             FilterType.SelectedIndex = 0;
@@ -61,6 +68,19 @@ namespace YCL
             {
                 if (App.AutoPage == "download") ShowPage(PageDownload);
                 else if (App.AutoPage == "settings") ShowPage(PageSettings);
+            }
+
+            if (!string.IsNullOrEmpty(App.AutoSearchType))
+            {
+                var idx = Array.IndexOf(ResourceTypes, App.AutoSearchType);
+                if (idx > 0)
+                {
+                    ShowPage(PageDownload);
+                    CategoryType.SelectedIndex = idx;
+                    SearchBox.Text = App.AutoSearchQuery ?? "";
+                    await Task.Delay(500);
+                    Search_Click(null, null);
+                }
             }
 
             if (!string.IsNullOrEmpty(App.AutoLaunchId))
@@ -510,6 +530,112 @@ namespace YCL
                     : $"{p.Stage}：{p.Detail}（{p.Percent:P0}）\r\n");
                 DownloadLog.ScrollToEnd();
             });
+        }
+
+        // ---------- 社区资源 ----------
+        private void CategoryType_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded) return;
+            var vanilla = CategoryType.SelectedIndex <= 0;
+            VersionPanel.Visibility = vanilla ? Visibility.Visible : Visibility.Collapsed;
+            SearchPanel.Visibility = vanilla ? Visibility.Collapsed : Visibility.Visible;
+            VersionDetail.Visibility = vanilla ? Visibility.Visible : Visibility.Collapsed;
+            ResourceDetail.Visibility = vanilla ? Visibility.Collapsed : Visibility.Visible;
+            if (!vanilla)
+            {
+                SearchBox.Focus();
+                ProjectList.ItemsSource = _projects.Count > 0 ? _projects : null;
+            }
+        }
+
+        private void SearchBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter) Search_Click(sender, null);
+        }
+
+        private async void Search_Click(object sender, RoutedEventArgs e)
+        {
+            var index = CategoryType.SelectedIndex;
+            if (index <= 0) return;
+            var type = ResourceTypes[index];
+            try
+            {
+                ResHint.Text = "";
+                ProjectList.ItemsSource = null;
+                _projects = await Modrinth.SearchAsync(type, SearchBox.Text.Trim());
+                ProjectList.ItemsSource = _projects;
+                if (_projects.Count == 0) ResHint.Text = "没有找到结果，换个关键词试试。";
+                else ProjectList.SelectedIndex = 0;
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "搜索失败");
+                MessageBox.Show(this, ex.Message, "搜索失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private async void ProjectList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var project = ProjectList.SelectedItem as ResourceProject;
+            if (project == null) return;
+            _currentProject = project;
+            ResTitle.Text = project.Title + (string.IsNullOrEmpty(project.Author) ? "" : "  ·  " + project.Author);
+            ResMeta.Text = $"{project.Downloads:N0} 次下载";
+            ResDesc.Text = project.Description;
+            ResVersion.ItemsSource = null;
+            ResInstallBtn.IsEnabled = false;
+            ResHint.Text = "正在读取版本列表…";
+            try
+            {
+                _projectVersions = await Modrinth.GetVersionsAsync(project.Id);
+                ResVersion.ItemsSource = _projectVersions;
+                if (_projectVersions.Count > 0) ResVersion.SelectedIndex = 0;
+                ResInstallBtn.IsEnabled = _projectVersions.Count > 0;
+                ResInstallBtn.Content = project.ProjectType == "modpack" ? "安装整合包" : "下载";
+                ResHint.Text = _projectVersions.Count == 0 ? "这个项目没有可下载的文件。" : "";
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "读取资源版本失败");
+                ResHint.Text = "读取失败：" + ex.Message;
+            }
+        }
+
+        private async void ResInstall_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentProject == null) return;
+            var version = ResVersion.SelectedItem as ResourceVersion;
+            if (version == null) return;
+
+            ResInstallBtn.IsEnabled = false;
+            BeginProgress();
+            try
+            {
+                if (_currentProject.ProjectType == "modpack")
+                {
+                    var id = await ResourceInstaller.InstallModpackAsync(_currentProject, version, CreateProgress());
+                    DownloadLog.AppendText("整合包安装完成：" + id + "\r\n");
+                    RefreshInstalled();
+                    SelectVersion(id);
+                    ResHint.Text = "已安装为版本：" + id;
+                }
+                else
+                {
+                    var path = await ResourceInstaller.DownloadAsync(_currentProject, version, CreateProgress());
+                    ResHint.Text = "已保存到 " + path;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "下载资源失败");
+                DownloadLog.AppendText("失败：" + ex.Message + "\r\n");
+                MessageBox.Show(this, ex.Message, "下载失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                ResInstallBtn.IsEnabled = true;
+                EndProgress();
+            }
         }
 
         // ---------- 设置 ----------

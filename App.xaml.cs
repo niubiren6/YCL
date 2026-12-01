@@ -11,6 +11,8 @@ namespace YCL
         /// <summary>--launch <版本号>：启动后自动启动指定版本（调试用）。</summary>
         public static string AutoLaunchId { get; private set; }
         public static string AutoPage { get; private set; }
+        public static string AutoSearchType { get; private set; }
+        public static string AutoSearchQuery { get; private set; }
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -31,6 +33,11 @@ namespace YCL
             {
                 if (args[i] == "--launch" && i + 1 < args.Length) AutoLaunchId = args[i + 1];
                 if (args[i] == "--page" && i + 1 < args.Length) AutoPage = args[i + 1];
+                if (args[i] == "--search" && i + 2 < args.Length)
+                {
+                    AutoSearchType = args[i + 1];
+                    AutoSearchQuery = args[i + 2];
+                }
             }
 
             var win = new MainWindow();

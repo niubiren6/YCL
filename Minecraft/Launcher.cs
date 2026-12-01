@@ -31,6 +31,11 @@ namespace YCL.Minecraft
             if (File.Exists(version.JarPath)) classPath.Add(version.JarPath);
             if (classPath.Count == 0) throw new Exception("这个版本缺少库文件或 jar，可能没有安装完整。");
 
+            // 版本目录里有 mods 时视为独立实例（类似 PCL 的版本隔离）
+            var gameDir = Directory.Exists(System.IO.Path.Combine(version.Folder, "mods"))
+                ? version.Folder.TrimEnd('\\')
+                : Paths.McDir.TrimEnd('\\');
+
             var placeholders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["auth_player_name"] = account.Name,
@@ -40,7 +45,7 @@ namespace YCL.Minecraft
                 ["user_type"] = account.IsMs ? "msa" : "legacy",
                 ["version_name"] = version.Id,
                 ["version_type"] = version.Type,
-                ["game_directory"] = Paths.McDir.TrimEnd('\\'),
+                ["game_directory"] = gameDir,
                 ["assets_root"] = Paths.Assets.TrimEnd('\\'),
                 ["assets_index_name"] = version.AssetsIndex ?? "legacy",
                 ["natives_directory"] = nativesDir,
@@ -100,7 +105,7 @@ namespace YCL.Minecraft
                 RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
-                WorkingDirectory = Paths.McDir
+                WorkingDirectory = gameDir
             };
             foreach (var arg in result) psi.Arguments += Quote(arg) + " ";
 

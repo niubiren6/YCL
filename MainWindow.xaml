@@ -103,20 +103,44 @@
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
                                 <RowDefinition />
                             </Grid.RowDefinitions>
-                            <TextBlock Text="可安装版本" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
-                                <ComboBox x:Name="FilterType" Width="116" SelectionChanged="FilterType_SelectionChanged" />
-                                <TextBox x:Name="FilterText" Width="170" Margin="8,0,0,0" ToolTip="按版本号搜索"
-                                         TextChanged="FilterText_TextChanged" />
-                            </StackPanel>
-                            <ListBox x:Name="RemoteList" Grid.Row="2" Background="Transparent" BorderThickness="0"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                     ItemTemplate="{StaticResource VersionCard}"
-                                     ItemContainerStyle="{StaticResource CardListItem}"
-                                     SelectionChanged="RemoteList_SelectionChanged" />
+                            <ComboBox x:Name="CategoryType" SelectionChanged="CategoryType_SelectionChanged" />
+
+                            <Grid x:Name="VersionPanel" Grid.Row="1" Margin="0,10,0,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="可安装版本" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                                    <ComboBox x:Name="FilterType" Width="116" SelectionChanged="FilterType_SelectionChanged" />
+                                    <TextBox x:Name="FilterText" Width="170" Margin="8,0,0,0" ToolTip="按版本号搜索"
+                                             TextChanged="FilterText_TextChanged" />
+                                </StackPanel>
+                                <ListBox x:Name="RemoteList" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         ItemTemplate="{StaticResource VersionCard}"
+                                         ItemContainerStyle="{StaticResource CardListItem}"
+                                         SelectionChanged="RemoteList_SelectionChanged" />
+                            </Grid>
+
+                            <Grid x:Name="SearchPanel" Grid.Row="1" Margin="0,10,0,0" Visibility="Collapsed">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition />
+                                </Grid.RowDefinitions>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBox x:Name="SearchBox" Width="210" ToolTip="搜索关键词" KeyDown="SearchBox_KeyDown" />
+                                    <Button Content="搜索" Style="{StaticResource GhostButton}" Click="Search_Click" Margin="8,0,0,0" />
+                                </StackPanel>
+                                <ListBox x:Name="ProjectList" Grid.Row="1" Margin="0,8,0,0" Background="Transparent" BorderThickness="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         ItemTemplate="{StaticResource ProjectCard}"
+                                         ItemContainerStyle="{StaticResource CardListItem}"
+                                         SelectionChanged="ProjectList_SelectionChanged" />
+                            </Grid>
                         </Grid>
                     </Border>
 
@@ -124,37 +148,60 @@
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <TextBlock x:Name="RemoteTitle" Text="选择一个版本" FontSize="20" FontWeight="SemiBold" />
-                            <TextBlock x:Name="RemoteInfo" Grid.Row="1" Text="从左侧列表选择要安装的 Minecraft 版本。" Foreground="{StaticResource Ink2}" Margin="0,8,0,0" TextWrapping="Wrap" />
-                            <StackPanel Grid.Row="2" Margin="0,20,0,0">
-                                <TextBlock Text="安装模组加载器" FontSize="14" FontWeight="SemiBold" />
+
+                            <StackPanel x:Name="VersionDetail">
+                                <TextBlock x:Name="RemoteTitle" Text="选择一个版本" FontSize="20" FontWeight="SemiBold" />
+                                <TextBlock x:Name="RemoteInfo" Text="从左侧列表选择要安装的 Minecraft 版本。" Foreground="{StaticResource Ink2}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="安装模组加载器" FontSize="14" FontWeight="SemiBold" Margin="0,20,0,0" />
                                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                     <ComboBox x:Name="LoaderType" Width="150" SelectionChanged="LoaderType_SelectionChanged" />
                                     <ComboBox x:Name="LoaderVersion" Width="190" Margin="8,0,0,0" />
                                     <Button x:Name="LoaderInstallBtn" Content="安装加载器" Style="{StaticResource GhostButton}"
                                             Click="InstallLoader_Click" Margin="8,0,0,0" IsEnabled="False" />
                                 </StackPanel>
-                                <Grid Margin="0,16,0,0">
-                                    <ProgressBar x:Name="InstallProgress" Style="{StaticResource RoundedProgress}" Maximum="1" Visibility="Collapsed" />
-                                    <TextBlock x:Name="ProgressText" Text="" FontSize="11" Foreground="{StaticResource Ink2}"
-                                               HorizontalAlignment="Right" Margin="0,0,0,-18" />
-                                </Grid>
-                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
                                     <Button x:Name="InstallButton" Content="安装" Style="{StaticResource PrimaryButton}" Click="Install_Click" IsEnabled="False" />
                                     <Button Content="刷新清单" Style="{StaticResource GhostButton}" Click="RefreshManifest_Click" Margin="10,0,0,0" />
                                 </StackPanel>
                             </StackPanel>
-                            <TextBox x:Name="DownloadLog" Grid.Row="3" Margin="0,16,0,0" IsReadOnly="True" AcceptsReturn="True"
-                                     VerticalScrollBarVisibility="Auto" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
-                                     Background="#FAFAFB" />
+
+                            <StackPanel x:Name="ResourceDetail" Visibility="Collapsed">
+                                <TextBlock x:Name="ResTitle" Text="搜索并选择一个资源" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock x:Name="ResMeta" Foreground="{StaticResource Ink2}" Margin="0,8,0,0" />
+                                <TextBlock x:Name="ResDesc" Foreground="{StaticResource Ink2}" Margin="0,10,0,0" TextWrapping="Wrap" MaxHeight="120" />
+                                <TextBlock Text="版本" FontSize="14" FontWeight="SemiBold" Margin="0,18,0,8" />
+                                <ComboBox x:Name="ResVersion" Width="460" HorizontalAlignment="Left">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                                    <Button x:Name="ResInstallBtn" Content="下载" Style="{StaticResource PrimaryButton}" Click="ResInstall_Click" IsEnabled="False" />
+                                    <TextBlock x:Name="ResHint" Foreground="{StaticResource Ink2}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Grid Grid.Row="1" Margin="0,18,0,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition />
+                                </Grid.RowDefinitions>
+                                <Grid>
+                                    <ProgressBar x:Name="InstallProgress" Style="{StaticResource RoundedProgress}" Maximum="1" Visibility="Collapsed" />
+                                    <TextBlock x:Name="ProgressText" Text="" FontSize="11" Foreground="{StaticResource Ink2}"
+                                               HorizontalAlignment="Right" Margin="0,0,0,-18" />
+                                </Grid>
+                                <TextBox x:Name="DownloadLog" Grid.Row="1" Margin="0,12,0,0" IsReadOnly="True" AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
+                                         Background="#FAFAFB" />
+                            </Grid>
                         </Grid>
                     </Border>
                 </Grid>
-
                 <!-- 设置页 -->
                 <Grid x:Name="PageSettings" Visibility="Collapsed">
                     <Border Background="{StaticResource Card}" CornerRadius="14" Padding="24">

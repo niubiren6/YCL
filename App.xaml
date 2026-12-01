@@ -265,5 +265,23 @@
                 </Border>
             </Grid>
         </DataTemplate>
+
+        <!-- 社区资源卡片模板 -->
+        <DataTemplate x:Key="ProjectCard">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Width="34" Height="34" CornerRadius="8" Background="#F2F2F7" ClipToBounds="True">
+                    <Image Source="{Binding IconUrl}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                </Border>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Description}" FontSize="11" Foreground="{StaticResource Ink2}"
+                               TextTrimming="CharacterEllipsis" MaxWidth="230" Margin="0,1,0,0" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
     </Application.Resources>
 </Application>
