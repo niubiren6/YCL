@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using YCL.Core;
 using YCL.Minecraft;
@@ -25,9 +27,19 @@ namespace YCL
 
         private static readonly string[] LoaderNames = { "Fabric", "Forge", "OptiFine" };
         private static readonly string[] FilterNames = { "全部", "正式版", "快照", "旧版本" };
-        private static readonly string[] CategoryNames = { "原版游戏", "Mod", "整合包", "资源包", "光影包" };
-        private static readonly string[] ResourceTypes = { "", "mod", "modpack", "resourcepack", "shader" };
         private static readonly string[] SourceNames = { "BMCLAPI 镜像（推荐）", "Mojang 官方源" };
+        private static readonly string[] SortNames = { "相关度", "下载量", "最近更新" };
+        private static readonly string[] SortIndexes = { "relevance", "downloads", "newest" };
+
+        private readonly List<CategoryItem> _categories = new List<CategoryItem>
+        {
+            new CategoryItem { Key = "vanilla", Title = "原版游戏", IconData = "M12,2 L22,7 L22,17 L12,22 L2,17 L2,7 Z M12,2 L12,12 M12,12 L22,7 M12,12 L2,7" },
+            new CategoryItem { Key = "mod", Title = "Mod", IconData = "M4,7 H14 V17 H4 Z M10,3 H20 V13" },
+            new CategoryItem { Key = "modpack", Title = "整合包", IconData = "M3,8 L12,3 L21,8 V16 L12,21 L3,16 Z M3,8 L12,13 L21,8 M12,13 V21" },
+            new CategoryItem { Key = "resourcepack", Title = "资源包", IconData = "M3,5 H21 V19 H3 Z M3,15 L8,10 L13,15 M13,12 L16,9 L21,14" },
+            new CategoryItem { Key = "shader", Title = "光影包", IconData = "M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 Z M12,2 V4 M12,20 V22 M2,12 H4 M20,12 H22 M5,5 L6.5,6.5 M17.5,17.5 L19,19 M5,19 L6.5,17.5 M17.5,6.5 L19,5" }
+        };
+
         private List<ResourceProject> _projects = new List<ResourceProject>();
         private ResourceProject _currentProject;
         private List<ResourceVersion> _projectVersions = new List<ResourceVersion>();
@@ -45,12 +57,14 @@ namespace YCL
             LoadSettingsToUi();
             LoaderType.ItemsSource = LoaderNames;
             LoaderType.SelectedIndex = 0;
-            CategoryType.ItemsSource = CategoryNames;
-            CategoryType.SelectedIndex = 0;
             FilterType.ItemsSource = FilterNames;
             _suppressFilter = true;
             FilterType.SelectedIndex = 0;
             _suppressFilter = false;
+            SortType.ItemsSource = SortNames;
+            SortType.SelectedIndex = 0;
+            CategoryList.ItemsSource = _categories;
+            CategoryList.SelectedIndex = 0;
 
             RestoreAccount();
             RefreshInstalled();
@@ -72,11 +86,11 @@ namespace YCL
 
             if (!string.IsNullOrEmpty(App.AutoSearchType))
             {
-                var idx = Array.IndexOf(ResourceTypes, App.AutoSearchType);
-                if (idx > 0)
+                var cat = _categories.FirstOrDefault(c => c.Key == App.AutoSearchType);
+                if (cat != null)
                 {
                     ShowPage(PageDownload);
-                    CategoryType.SelectedIndex = idx;
+                    CategoryList.SelectedItem = cat;
                     SearchBox.Text = App.AutoSearchQuery ?? "";
                     await Task.Delay(500);
                     Search_Click(null, null);
@@ -316,7 +330,32 @@ namespace YCL
             }
         }
 
-        // ---------- 下载 ----------
+        // ---------- 下载：分类 ----------
+        private void CategoryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded) return;
+            var item = CategoryList.SelectedItem as CategoryItem;
+            if (item == null) return;
+            var vanilla = item.Key == "vanilla";
+            VanillaPane.Visibility = vanilla ? Visibility.Visible : Visibility.Collapsed;
+            ResourcePane.Visibility = vanilla ? Visibility.Collapsed : Visibility.Visible;
+            if (!vanilla)
+            {
+                ResourceListPane.Visibility = Visibility.Visible;
+                ResourceDetailPane.Visibility = Visibility.Collapsed;
+                SearchStatus.Text = "输入关键词开始搜索";
+                ProjectList.ItemsSource = null;
+                SearchBox.Focus();
+            }
+        }
+
+        private string CurrentCategoryKey()
+        {
+            var item = CategoryList.SelectedItem as CategoryItem;
+            return item?.Key ?? "vanilla";
+        }
+
+        // ---------- 下载：原版 ----------
         private void ApplyRemoteFilter()
         {
             var filterIndex = FilterType.SelectedIndex;
@@ -384,11 +423,11 @@ namespace YCL
             var item = RemoteList.SelectedItem as VersionItem;
             if (item == null) return;
             InstallButton.IsEnabled = false;
-            BeginProgress();
+            BeginProgress(InstallProgress, InstallProgressText, DownloadLog);
             try
             {
                 Log.Info("开始安装：" + item.Id);
-                await Installer.InstallAsync(item.Id, CreateProgress());
+                await Installer.InstallAsync(item.Id, CreateProgress(InstallProgress, InstallProgressText, DownloadLog));
                 DownloadLog.AppendText("安装完成。\r\n");
                 RefreshInstalled();
                 InstallButton.Content = "已安装";
@@ -402,7 +441,7 @@ namespace YCL
             finally
             {
                 InstallButton.IsEnabled = true;
-                EndProgress();
+                EndProgress(InstallProgress, InstallProgressText);
             }
         }
 
@@ -473,18 +512,18 @@ namespace YCL
             }
 
             LoaderInstallBtn.IsEnabled = false;
-            BeginProgress();
+            BeginProgress(InstallProgress, InstallProgressText, DownloadLog);
             try
             {
                 var java = await Task.Run(() => JavaFinder.Best(8));
                 var loaderVersion = LoaderVersion.SelectedItem as string;
                 string id;
                 if (type == LoaderInstaller.Fabric)
-                    id = await LoaderInstaller.InstallFabricAsync(item.Id, loaderVersion, CreateProgress());
+                    id = await LoaderInstaller.InstallFabricAsync(item.Id, loaderVersion, CreateProgress(InstallProgress, InstallProgressText, DownloadLog));
                 else if (type == LoaderInstaller.Forge)
-                    id = await LoaderInstaller.InstallForgeAsync(item.Id, loaderVersion, java, CreateProgress());
+                    id = await LoaderInstaller.InstallForgeAsync(item.Id, loaderVersion, java, CreateProgress(InstallProgress, InstallProgressText, DownloadLog));
                 else
-                    id = await LoaderInstaller.InstallOptiFineAsync(installerJar, java, CreateProgress());
+                    id = await LoaderInstaller.InstallOptiFineAsync(installerJar, java, CreateProgress(InstallProgress, InstallProgressText, DownloadLog));
 
                 DownloadLog.AppendText("安装完成：" + id + "\r\n");
                 RefreshInstalled();
@@ -499,53 +538,15 @@ namespace YCL
             finally
             {
                 LoaderInstallBtn.IsEnabled = true;
-                EndProgress();
+                EndProgress(InstallProgress, InstallProgressText);
             }
         }
 
-        // ---------- 进度 ----------
-        private void BeginProgress()
-        {
-            InstallProgress.Visibility = Visibility.Visible;
-            InstallProgress.Value = 0;
-            ProgressText.Visibility = Visibility.Visible;
-            ProgressText.Text = "0%";
-            DownloadLog.Clear();
-        }
-
-        private void EndProgress()
-        {
-            InstallProgress.Visibility = Visibility.Collapsed;
-            ProgressText.Visibility = Visibility.Collapsed;
-        }
-
-        private IProgress<InstallProgress> CreateProgress()
-        {
-            return new Progress<InstallProgress>(p =>
-            {
-                InstallProgress.Value = p.Percent;
-                ProgressText.Text = p.Percent.ToString("P0");
-                DownloadLog.AppendText(string.IsNullOrEmpty(p.Detail)
-                    ? $"{p.Stage} {p.Percent:P0}\r\n"
-                    : $"{p.Stage}：{p.Detail}（{p.Percent:P0}）\r\n");
-                DownloadLog.ScrollToEnd();
-            });
-        }
-
-        // ---------- 社区资源 ----------
-        private void CategoryType_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        // ---------- 下载：社区资源 ----------
+        private void SortType_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (!IsLoaded) return;
-            var vanilla = CategoryType.SelectedIndex <= 0;
-            VersionPanel.Visibility = vanilla ? Visibility.Visible : Visibility.Collapsed;
-            SearchPanel.Visibility = vanilla ? Visibility.Collapsed : Visibility.Visible;
-            VersionDetail.Visibility = vanilla ? Visibility.Visible : Visibility.Collapsed;
-            ResourceDetail.Visibility = vanilla ? Visibility.Collapsed : Visibility.Visible;
-            if (!vanilla)
-            {
-                SearchBox.Focus();
-                ProjectList.ItemsSource = _projects.Count > 0 ? _projects : null;
-            }
+            if (ProjectList.ItemsSource != null) Search_Click(null, null);
         }
 
         private void SearchBox_KeyDown(object sender, KeyEventArgs e)
@@ -555,23 +556,33 @@ namespace YCL
 
         private async void Search_Click(object sender, RoutedEventArgs e)
         {
-            var index = CategoryType.SelectedIndex;
-            if (index <= 0) return;
-            var type = ResourceTypes[index];
+            var category = CurrentCategoryKey();
+            if (category == "vanilla") return;
             try
             {
-                ResHint.Text = "";
+                ResourceListPane.Visibility = Visibility.Visible;
+                ResourceDetailPane.Visibility = Visibility.Collapsed;
+                var sort = SortIndexes[Math.Max(0, SortType.SelectedIndex)];
+                SearchStatus.Text = "搜索中…";
                 ProjectList.ItemsSource = null;
-                _projects = await Modrinth.SearchAsync(type, SearchBox.Text.Trim());
+                _projects = await Modrinth.SearchAsync(category, SearchBox.Text.Trim(), 20, sort);
                 ProjectList.ItemsSource = _projects;
-                if (_projects.Count == 0) ResHint.Text = "没有找到结果，换个关键词试试。";
-                else ProjectList.SelectedIndex = 0;
+                SearchStatus.Text = _projects.Count == 0
+                    ? "没有找到结果，换个关键词试试"
+                    : $"「{SearchBox.Text.Trim()}」共 {_projects.Count} 个结果（按{SuggestSortName()}排序）";
+                if (_projects.Count > 0) ProjectList.SelectedIndex = 0;
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "搜索失败");
-                MessageBox.Show(this, ex.Message, "搜索失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                SearchStatus.Text = "搜索失败：" + ex.Message;
             }
+        }
+
+        private string SuggestSortName()
+        {
+            var i = SortType.SelectedIndex;
+            return i >= 0 && i < SortNames.Length ? SortNames[i] : "相关度";
         }
 
         private async void ProjectList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -579,12 +590,16 @@ namespace YCL
             var project = ProjectList.SelectedItem as ResourceProject;
             if (project == null) return;
             _currentProject = project;
-            ResTitle.Text = project.Title + (string.IsNullOrEmpty(project.Author) ? "" : "  ·  " + project.Author);
-            ResMeta.Text = $"{project.Downloads:N0} 次下载";
+            ResTitle.Text = project.Title;
+            ResMeta.Text = $"{project.Downloads:N0} 次下载  ·  {project.Author}";
             ResDesc.Text = project.Description;
+            ResHint.Text = "读取版本列表…";
             ResVersion.ItemsSource = null;
             ResInstallBtn.IsEnabled = false;
-            ResHint.Text = "正在读取版本列表…";
+
+            ResourceListPane.Visibility = Visibility.Collapsed;
+            ResourceDetailPane.Visibility = Visibility.Visible;
+
             try
             {
                 _projectVersions = await Modrinth.GetVersionsAsync(project.Id);
@@ -592,13 +607,43 @@ namespace YCL
                 if (_projectVersions.Count > 0) ResVersion.SelectedIndex = 0;
                 ResInstallBtn.IsEnabled = _projectVersions.Count > 0;
                 ResInstallBtn.Content = project.ProjectType == "modpack" ? "安装整合包" : "下载";
-                ResHint.Text = _projectVersions.Count == 0 ? "这个项目没有可下载的文件。" : "";
+                ResHint.Text = _projectVersions.Count == 0 ? "没有可下载的文件" : "";
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "读取资源版本失败");
                 ResHint.Text = "读取失败：" + ex.Message;
             }
+        }
+
+        private static BitmapImage LoadImage(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return null;
+            try
+            {
+                using (var client = new System.Net.WebClient())
+                using (var stream = client.OpenRead(url))
+                {
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = stream;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    return bmp;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void ResBack_Click(object sender, RoutedEventArgs e)
+        {
+            ResourceDetailPane.Visibility = Visibility.Collapsed;
+            ResourceListPane.Visibility = Visibility.Visible;
+            ProjectList.Focus();
         }
 
         private async void ResInstall_Click(object sender, RoutedEventArgs e)
@@ -608,34 +653,64 @@ namespace YCL
             if (version == null) return;
 
             ResInstallBtn.IsEnabled = false;
-            BeginProgress();
+            BeginProgress(ResProgress, ResProgressText, ResLog);
             try
             {
                 if (_currentProject.ProjectType == "modpack")
                 {
-                    var id = await ResourceInstaller.InstallModpackAsync(_currentProject, version, CreateProgress());
-                    DownloadLog.AppendText("整合包安装完成：" + id + "\r\n");
+                    var id = await ResourceInstaller.InstallModpackAsync(_currentProject, version, CreateProgress(ResProgress, ResProgressText, ResLog));
+                    ResLog.AppendText("整合包安装完成：" + id + "\r\n");
                     RefreshInstalled();
                     SelectVersion(id);
                     ResHint.Text = "已安装为版本：" + id;
                 }
                 else
                 {
-                    var path = await ResourceInstaller.DownloadAsync(_currentProject, version, CreateProgress());
+                    var path = await ResourceInstaller.DownloadAsync(_currentProject, version, CreateProgress(ResProgress, ResProgressText, ResLog));
                     ResHint.Text = "已保存到 " + path;
                 }
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "下载资源失败");
-                DownloadLog.AppendText("失败：" + ex.Message + "\r\n");
+                ResLog.AppendText("失败：" + ex.Message + "\r\n");
                 MessageBox.Show(this, ex.Message, "下载失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
                 ResInstallBtn.IsEnabled = true;
-                EndProgress();
+                EndProgress(ResProgress, ResProgressText);
             }
+        }
+
+        // ---------- 进度 ----------
+        private void BeginProgress(ProgressBar bar, TextBlock text, TextBox log)
+        {
+            bar.Visibility = Visibility.Visible;
+            bar.Value = 0;
+            text.Visibility = Visibility.Visible;
+            text.Text = "0%";
+            log.Visibility = Visibility.Visible;
+            log.Clear();
+        }
+
+        private void EndProgress(ProgressBar bar, TextBlock text)
+        {
+            bar.Visibility = Visibility.Collapsed;
+            text.Visibility = Visibility.Collapsed;
+        }
+
+        private IProgress<InstallProgress> CreateProgress(ProgressBar bar, TextBlock text, TextBox log)
+        {
+            return new Progress<InstallProgress>(p =>
+            {
+                bar.Value = p.Percent;
+                text.Text = p.Percent.ToString("P0");
+                log.AppendText(string.IsNullOrEmpty(p.Detail)
+                    ? $"{p.Stage} {p.Percent:P0}\r\n"
+                    : $"{p.Stage}：{p.Detail}（{p.Percent:P0}）\r\n");
+                log.ScrollToEnd();
+            });
         }
 
         // ---------- 设置 ----------

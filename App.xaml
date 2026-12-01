@@ -267,21 +267,69 @@
         </DataTemplate>
 
         <!-- 社区资源卡片模板 -->
-        <DataTemplate x:Key="ProjectCard">
+        <DataTemplate x:Key="ProjectRow">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Border Width="34" Height="34" CornerRadius="8" Background="#F2F2F7" ClipToBounds="True">
-                    <Image Source="{Binding IconUrl}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                <Border Width="44" Height="44" CornerRadius="10" Background="#F2F2F7" ClipToBounds="True">
+                    <Grid>
+                        <Path Data="M12,2 L22,7 L22,17 L12,22 L2,17 L2,7 Z M12,2 L12,12 M12,12 L22,7 M12,12 L2,7"
+                              Stroke="#C7C7CC" StrokeThickness="1.2" Width="20" Height="20" Stretch="Uniform"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Image Source="{Binding IconUrl}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" />
+                    </Grid>
                 </Border>
-                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Description}" FontSize="11" Foreground="{StaticResource Ink2}"
-                               TextTrimming="CharacterEllipsis" MaxWidth="230" Margin="0,1,0,0" />
+                <StackPanel Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{StaticResource Ink2}"
+                               TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <TextBlock Text="{Binding Downloads, StringFormat={}{0:N0}}" FontSize="12" Foreground="{StaticResource Ink2}" HorizontalAlignment="Right" />
+                    <TextBlock Text="{Binding Author}" FontSize="11" Foreground="#AEAEB2" HorizontalAlignment="Right" Margin="0,2,0,0" />
                 </StackPanel>
             </Grid>
         </DataTemplate>
+
+        <!-- 分类栏条目 -->
+        <DataTemplate x:Key="CategoryCard">
+            <StackPanel Orientation="Horizontal">
+                <Path Data="{Binding IconData}" Width="18" Height="18" Stretch="Uniform" Stroke="#6E6E73" StrokeThickness="1.5"
+                      VerticalAlignment="Center" />
+                <TextBlock Text="{Binding Title}" FontSize="13.5" Margin="10,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
+
+        <Style x:Key="CategoryListItem" TargetType="ListBoxItem">
+            <Setter Property="Margin" Value="0,0,0,2" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="bd" Background="Transparent" CornerRadius="9" Padding="8,9">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="3" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="bar" Width="3" Height="16" CornerRadius="2" Background="Transparent" VerticalAlignment="Center" />
+                                <ContentPresenter Grid.Column="1" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Hover}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Selected}" />
+                                <Setter TargetName="bar" Property="Background" Value="{StaticResource Ink}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Application.Resources>
 </Application>

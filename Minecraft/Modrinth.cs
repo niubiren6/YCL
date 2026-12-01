@@ -49,11 +49,11 @@ namespace YCL.Minecraft
         };
 
         public static async Task<List<ResourceProject>> SearchAsync(string projectType, string query, int limit = 20,
-            CancellationToken ct = default)
+            string sortIndex = "relevance", CancellationToken ct = default)
         {
             var q = Uri.EscapeDataString(query ?? "");
             var facets = Uri.EscapeDataString($"[[\"project_type:{projectType}\"]]");
-            var url = $"{Base}/search?query={q}&facets={facets}&limit={limit}&index=relevance";
+            var url = $"{Base}/search?query={q}&facets={facets}&limit={limit}&index={sortIndex}";
             var json = await Downloader.GetJsonAsync(url, ct).ConfigureAwait(false);
             var list = new List<ResourceProject>();
             foreach (var hit in (json["hits"] as JArray ?? new JArray()).OfType<JObject>())
