@@ -191,13 +191,44 @@ namespace YCL
             {
                 CurrentVersionText.Text = "未选择版本";
                 LaunchSubText.Text = "未选择版本";
+                InfoId.Text = "-";
+                InfoType.Text = "-";
+                InfoLoader.Text = "-";
+                InfoPath.Text = "-";
+                InfoMods.Text = "";
                 return;
             }
             CurrentVersionText.Text = version.Id;
             LaunchSubText.Text = version.Id;
+            InfoId.Text = version.Id;
+            InfoType.Text = version.Type;
+            var loader = LoaderName(version.Id);
+            InfoLoader.Text = loader ?? "原版";
+            InfoPath.Text = version.Folder;
+            var mods = ModService.List(version);
+            InfoMods.Text = mods.Count == 0 ? "mods：空" : $"mods：{mods.Count} 个（启用 {mods.Count(m => m.Enabled)}）";
             Config.Current.LastVersion = version.Id;
             Config.Save();
             if (PageVersionSetup.Visibility == Visibility.Visible) LoadVersionSetup();
+        }
+
+        private static string LoaderName(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            if (id.IndexOf("optifabric", StringComparison.OrdinalIgnoreCase) >= 0) return "OptiFabric";
+            if (id.IndexOf("fabric", StringComparison.OrdinalIgnoreCase) >= 0) return "Fabric";
+            if (id.IndexOf("neoforge", StringComparison.OrdinalIgnoreCase) >= 0) return "NeoForge";
+            if (id.IndexOf("forge", StringComparison.OrdinalIgnoreCase) >= 0) return "Forge";
+            if (id.IndexOf("quilt", StringComparison.OrdinalIgnoreCase) >= 0) return "Quilt";
+            if (id.IndexOf("optifine", StringComparison.OrdinalIgnoreCase) >= 0) return "OptiFine";
+            return null;
+        }
+
+        private void OpenVersionFolder_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentVersion == null) return;
+            try { Process.Start("explorer.exe", "\"" + _currentVersion.Folder + "\""); }
+            catch (Exception ex) { Log.Error(ex, "打开版本文件夹失败"); }
         }
 
         private void LoadVersionSetup()
@@ -344,9 +375,12 @@ namespace YCL
             MsAction.Content = isMs ? "退出登录" : "登录";
             if (isMs) LoadMsAvatar(_account.Uuid);
             else MsAvatar.Source = null;
+
+            // 离线头像：用自带的 Steve / Alex 默认皮肤裁头
+            var offlineUuid = _account != null && !_account.IsMs ? _account.Uuid : null;
+            OfflineAvatar.Source = SkinService.DefaultHead(offlineUuid ?? "", 72);
         }
 
-        /// <summary>正版皮肤头像：按 UUID 从 mc-heads 拉取并缓存到本地。</summary>
         private void LoadMsAvatar(string uuid)
         {
             if (string.IsNullOrEmpty(uuid))
@@ -354,27 +388,15 @@ namespace YCL
                 MsAvatar.Source = null;
                 return;
             }
-            Task.Run(() =>
+            Task.Run(async () =>
             {
-                var file = Cache.GetImageFile($"https://mc-heads.net/avatar/{uuid}/64");
-                if (string.IsNullOrEmpty(file)) return;
+                var head = await SkinService.MicrosoftHeadAsync(uuid, 72);
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    try
-                    {
-                        var bmp = new BitmapImage();
-                        bmp.BeginInit();
-                        bmp.CacheOption = BitmapCacheOption.OnLoad;
-                        bmp.UriSource = new Uri(file, UriKind.Absolute);
-                        bmp.EndInit();
-                        bmp.Freeze();
-                        MsAvatar.Source = bmp;
-                    }
-                    catch { }
+                    if (head != null) MsAvatar.Source = head;
                 }));
             });
         }
-
         private void MsAction_Click(object sender, RoutedEventArgs e)
         {
             if (_account != null && _account.IsMs)
