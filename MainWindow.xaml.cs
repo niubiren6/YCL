@@ -59,6 +59,7 @@ namespace YCL
             Log.Written += OnLogWritten;
             Loaded += async (s, e) => await InitAsync();
             Closing += (s, e) => { _loginCts?.Cancel(); };
+            Launcher.GameExited += OnGameExited;
         }
 
         private async Task InitAsync()
@@ -132,6 +133,30 @@ namespace YCL
                 }
                 else Log.Warn("找不到要自动启动的版本：" + App.AutoLaunchId);
             }
+        }
+
+        private void OnGameExited(McVersion version, int exitCode)
+        {
+            if (exitCode == 0) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    var report = CrashAnalyzer.Analyze(version);
+                    Log.Warn("崩溃分析：" + report.Summary);
+                    var text = report.Summary +
+                               (string.IsNullOrEmpty(report.ReportPath) ? "" : "\n\n报告已保存到：\n" + report.ReportPath) +
+                               "\n\n点「取消」打开报告目录。";
+                    var result = MessageBox.Show(this, text, "游戏异常退出（退出码 " + exitCode + "）",
+                        MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+                    if (result == MessageBoxResult.Cancel)
+                        Process.Start("explorer.exe", "\"" + Paths.Data + "crash\\\"");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex, "崩溃分析失败");
+                }
+            }));
         }
 
         private void OnLogWritten(string line)

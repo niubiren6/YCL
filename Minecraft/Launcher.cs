@@ -14,6 +14,8 @@ namespace YCL.Minecraft
     /// <summary>拼启动命令行并拉起游戏进程。</summary>
     public static class Launcher
     {
+        /// <summary>游戏进程退出时触发（版本, 退出码）。</summary>
+        public static event Action<McVersion, int> GameExited;
         public static Process Launch(McVersion version, Account account, JavaInfo java)
         {
             if (java == null) throw new Exception("没有找到可用的 Java，请先在设置里指定 java.exe。");
@@ -158,6 +160,19 @@ namespace YCL.Minecraft
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
             Log.Info("游戏进程已启动，PID=" + proc.Id);
+            proc.Exited += (s, e) =>
+            {
+                try
+                {
+                    var code = proc.ExitCode;
+                    Log.Info($"游戏进程退出，退出码 {code}");
+                    GameExited?.Invoke(version, code);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("读取游戏退出码失败：" + ex.Message);
+                }
+            };
             return proc;
         }
 
