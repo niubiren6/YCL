@@ -223,7 +223,8 @@
                             <TextBox x:Name="SetupServer" />
                             <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                                 <Button Content="保存" Style="{StaticResource PrimaryButton}" Click="SaveVersionSetup_Click" />
-                                <TextBlock x:Name="SetupHint" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{StaticResource Ink2}" />
+                                <Button Content="导出整合包…" Style="{StaticResource GhostButton}" Click="ExportModpack_Click" Margin="8,0,0,0" />
+                                <TextBlock x:Name="SetupHint" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{StaticResource Ink2}" TextTrimming="CharacterEllipsis" MaxWidth="220" />
                             </StackPanel>
                         </StackPanel>
                     </Border>

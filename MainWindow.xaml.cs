@@ -125,6 +125,27 @@ namespace YCL
                 }
             }
 
+            if (!string.IsNullOrEmpty(App.AutoExportVersion))
+            {
+                var exportVersion = _installed.FirstOrDefault(v => v.Id.Equals(App.AutoExportVersion, StringComparison.OrdinalIgnoreCase));
+                if (exportVersion == null) Log.Warn("找不到要导出的版本：" + App.AutoExportVersion);
+                else
+                {
+                    try
+                    {
+                        var task = TaskCenter.Begin("导出整合包 " + exportVersion.Id);
+                        var path = await ModpackExporter.ExportAsync(exportVersion, App.AutoExportPath, exportVersion.Id, "1.0.0",
+                            new Progress<InstallProgress>(p => TaskCenter.Report(task, p.Percent, "进行中", p.Stage)));
+                        TaskCenter.Complete(task, path);
+                        Log.Info("整合包导出完成：" + path);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error(ex, "导出整合包失败");
+                    }
+                }
+            }
+
             if (!string.IsNullOrEmpty(App.AutoLaunchId))
             {
                 var target = _installed.FirstOrDefault(v => v.Id.Equals(App.AutoLaunchId, StringComparison.OrdinalIgnoreCase));
@@ -300,6 +321,45 @@ namespace YCL
             LoadMods();
         }
 
+        private async void ExportModpack_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentVersion == null)
+            {
+                SetupHint.Text = "先选择一个版本";
+                return;
+            }
+
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Filter = "Modrinth 整合包|*.mrpack",
+                FileName = _currentVersion.Id + ".mrpack",
+                Title = "导出整合包"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            SetupHint.Text = "正在导出…";
+            var task = TaskCenter.Begin("导出整合包 " + _currentVersion.Id);
+            try
+            {
+                var progress = new Progress<InstallProgress>(p =>
+                {
+                    SetupHint.Text = p.Stage;
+                    TaskCenter.Report(task, p.Percent, "进行中", string.IsNullOrEmpty(p.Detail) ? p.Stage : p.Stage + " · " + p.Detail);
+                });
+                var path = await ModpackExporter.ExportAsync(_currentVersion, dialog.FileName, _currentVersion.Id, "1.0.0", progress);
+                TaskCenter.Complete(task, path);
+                SetupHint.Text = "已导出";
+                Log.Info("整合包导出完成：" + path);
+                try { Process.Start("explorer.exe", "/select,\"" + path + "\""); } catch { }
+            }
+            catch (Exception ex)
+            {
+                TaskCenter.Fail(task, ex.Message);
+                SetupHint.Text = "导出失败";
+                Log.Error(ex, "导出整合包失败");
+                MessageBox.Show(this, ex.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
         private void SaveVersionSetup_Click(object sender, RoutedEventArgs e)
         {
             if (_currentVersion == null) return;

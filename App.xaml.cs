@@ -14,6 +14,8 @@ namespace YCL
         public static string AutoSearchType { get; private set; }
         public static string AutoCategory { get; private set; }
         public static string AutoLoginTab { get; private set; }
+        public static string AutoExportVersion { get; private set; }
+        public static string AutoExportPath { get; private set; }
         public static string AutoSearchQuery { get; private set; }
 
         protected override void OnStartup(StartupEventArgs e)
@@ -37,6 +39,11 @@ namespace YCL
                 if (args[i] == "--page" && i + 1 < args.Length) AutoPage = args[i + 1];
                 if (args[i] == "--category" && i + 1 < args.Length) AutoCategory = args[i + 1];
                 if (args[i] == "--login" && i + 1 < args.Length) AutoLoginTab = args[i + 1];
+                if (args[i] == "--export" && i + 2 < args.Length)
+                {
+                    AutoExportVersion = args[i + 1];
+                    AutoExportPath = args[i + 2];
+                }
                 if (args[i] == "--search" && i + 2 < args.Length)
                 {
                     AutoSearchType = args[i + 1];
