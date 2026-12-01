@@ -32,7 +32,9 @@ namespace YCL.Minecraft
         public string Sha1 { get; set; }
         public long Size { get; set; }
         public DateTime Published { get; set; }
-        public string Display => $"{VersionNumber}  ({string.Join("/", GameVersions.Take(3))}{(GameVersions.Count > 3 ? "…" : "")}{(Loaders.Count > 0 ? " · " + string.Join("/", Loaders.Where(l => l != "minecraft")) : "")})";
+        /// <summary>release / beta / alpha</summary>
+        public string VersionType { get; set; }
+        public string Display => $"{VersionNumber}  ({string.Join("/", GameVersions.Take(3))}{(GameVersions.Count > 3 ? "…" : "")}{(Loaders.Count > 0 ? " · " + string.Join("/", Loaders.Where(l => l != "minecraft")) : "")}{(string.IsNullOrEmpty(VersionType) || VersionType == "release" ? "" : " · " + VersionType)})";
     }
 
     /// <summary>Modrinth 开放 API：搜索项目、取版本、下载文件。</summary>
@@ -98,7 +100,8 @@ namespace YCL.Minecraft
                     FileName = (string)file["filename"],
                     Sha1 = (string)file["hashes"]?["sha1"],
                     Size = (long?)file["size"] ?? -1,
-                    Published = DateTime.TryParse((string)v["date_published"], out var d) ? d : DateTime.MinValue
+                    Published = DateTime.TryParse((string)v["date_published"], out var d) ? d : DateTime.MinValue,
+                    VersionType = (string)v["version_type"] ?? "release"
                 });
             }
             return list.OrderByDescending(v => v.Published).ToList();

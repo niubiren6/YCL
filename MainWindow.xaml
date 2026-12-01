@@ -68,7 +68,7 @@
 
                             <TextBlock Grid.Row="1" Text="已安装版本" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,8" />
 
-                            <ListBox x:Name="VersionList" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                            <ListBox x:Name="VersionList" Grid.Row="2" Background="Transparent" BorderThickness="0" IsSynchronizedWithCurrentItem="False"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      ItemTemplate="{StaticResource VersionCard}"
                                      ItemContainerStyle="{StaticResource CardListItem}" />
@@ -128,7 +128,7 @@
                                         <TextBox x:Name="FilterText" Width="160" Margin="8,0,0,0" ToolTip="按版本号搜索"
                                                  TextChanged="FilterText_TextChanged" />
                                     </StackPanel>
-                                    <ListBox x:Name="RemoteList" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                    <ListBox x:Name="RemoteList" Grid.Row="2" Background="Transparent" BorderThickness="0" IsSynchronizedWithCurrentItem="False"
                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                              ItemTemplate="{StaticResource VersionCard}"
                                              ItemContainerStyle="{StaticResource CardListItem}"
@@ -203,7 +203,7 @@
                                         </Grid.RowDefinitions>
                                         <TextBlock x:Name="SearchStatus" Text="输入关键词开始搜索" Foreground="{StaticResource Ink2}"
                                                    FontSize="12.5" Margin="8,6,0,6" />
-                                        <ListBox x:Name="ProjectList" Grid.Row="1" Background="Transparent" BorderThickness="0"
+                                        <ListBox x:Name="ProjectList" Grid.Row="1" Background="Transparent" BorderThickness="0" IsSynchronizedWithCurrentItem="False"
                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                                  ItemTemplate="{StaticResource ProjectRow}"
                                                  ItemContainerStyle="{StaticResource CardListItem}"

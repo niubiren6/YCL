@@ -12,6 +12,7 @@ namespace YCL
         public static string AutoLaunchId { get; private set; }
         public static string AutoPage { get; private set; }
         public static string AutoSearchType { get; private set; }
+        public static string AutoCategory { get; private set; }
         public static string AutoSearchQuery { get; private set; }
 
         protected override void OnStartup(StartupEventArgs e)
@@ -33,6 +34,7 @@ namespace YCL
             {
                 if (args[i] == "--launch" && i + 1 < args.Length) AutoLaunchId = args[i + 1];
                 if (args[i] == "--page" && i + 1 < args.Length) AutoPage = args[i + 1];
+                if (args[i] == "--category" && i + 1 < args.Length) AutoCategory = args[i + 1];
                 if (args[i] == "--search" && i + 2 < args.Length)
                 {
                     AutoSearchType = args[i + 1];

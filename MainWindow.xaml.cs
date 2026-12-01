@@ -24,6 +24,7 @@ namespace YCL
         private List<VersionEntry> _remote = new List<VersionEntry>();
         private CancellationTokenSource _loginCts;
         private bool _suppressFilter;
+        private bool _suppressSort;
 
         private static readonly string[] LoaderNames = { "Fabric", "Forge", "OptiFine" };
         private static readonly string[] FilterNames = { "全部", "正式版", "快照", "旧版本" };
@@ -82,6 +83,17 @@ namespace YCL
             {
                 if (App.AutoPage == "download") ShowPage(PageDownload);
                 else if (App.AutoPage == "settings") ShowPage(PageSettings);
+            }
+
+            if (!string.IsNullOrEmpty(App.AutoCategory))
+            {
+                var cat0 = _categories.FirstOrDefault(c => c.Key == App.AutoCategory);
+                if (cat0 != null)
+                {
+                    ShowPage(PageDownload);
+                    CategoryList.SelectedItem = cat0;
+                    await Task.Delay(800);
+                }
             }
 
             if (!string.IsNullOrEmpty(App.AutoSearchType))
@@ -331,7 +343,7 @@ namespace YCL
         }
 
         // ---------- 下载：分类 ----------
-        private void CategoryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void CategoryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (!IsLoaded) return;
             var item = CategoryList.SelectedItem as CategoryItem;
@@ -343,9 +355,41 @@ namespace YCL
             {
                 ResourceListPane.Visibility = Visibility.Visible;
                 ResourceDetailPane.Visibility = Visibility.Collapsed;
-                SearchStatus.Text = "输入关键词开始搜索";
                 ProjectList.ItemsSource = null;
-                SearchBox.Focus();
+                SearchBox.Text = "";
+                await LoadPopularAsync();
+            }
+        }
+
+        private string CategoryTitle(string key)
+        {
+            var c = _categories.FirstOrDefault(x => x.Key == key);
+            return c?.Title ?? key;
+        }
+
+        /// <summary>进入分类时先展示下载量最高的内容，而不是空白页。</summary>
+        private async Task LoadPopularAsync()
+        {
+            var category = CurrentCategoryKey();
+            if (category == "vanilla") return;
+            try
+            {
+                SearchStatus.Text = "加载热门内容…";
+                if (SortType.SelectedIndex != 1)
+                {
+                    _suppressSort = true;
+                    SortType.SelectedIndex = 1;
+                    _suppressSort = false;
+                }
+                ProjectList.ItemsSource = null;
+                _projects = await Modrinth.SearchAsync(category, "", 20, "downloads");
+                ProjectList.ItemsSource = _projects;
+                SearchStatus.Text = $"热门 {CategoryTitle(category)} · 按下载量排序 · 共 {_projects.Count} 个";
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "加载热门内容失败");
+                SearchStatus.Text = "加载失败：" + ex.Message;
             }
         }
 
@@ -543,10 +587,11 @@ namespace YCL
         }
 
         // ---------- 下载：社区资源 ----------
-        private void SortType_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void SortType_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (!IsLoaded) return;
-            if (ProjectList.ItemsSource != null) Search_Click(null, null);
+            if (_suppressSort || !IsLoaded) return;
+            if (string.IsNullOrWhiteSpace(SearchBox.Text)) await LoadPopularAsync();
+            else Search_Click(null, null);
         }
 
         private void SearchBox_KeyDown(object sender, KeyEventArgs e)
@@ -558,6 +603,12 @@ namespace YCL
         {
             var category = CurrentCategoryKey();
             if (category == "vanilla") return;
+            var query = SearchBox.Text.Trim();
+            if (query.Length == 0)
+            {
+                await LoadPopularAsync();
+                return;
+            }
             try
             {
                 ResourceListPane.Visibility = Visibility.Visible;
@@ -565,12 +616,11 @@ namespace YCL
                 var sort = SortIndexes[Math.Max(0, SortType.SelectedIndex)];
                 SearchStatus.Text = "搜索中…";
                 ProjectList.ItemsSource = null;
-                _projects = await Modrinth.SearchAsync(category, SearchBox.Text.Trim(), 20, sort);
+                _projects = await Modrinth.SearchAsync(category, query, 20, sort);
                 ProjectList.ItemsSource = _projects;
                 SearchStatus.Text = _projects.Count == 0
                     ? "没有找到结果，换个关键词试试"
-                    : $"「{SearchBox.Text.Trim()}」共 {_projects.Count} 个结果（按{SuggestSortName()}排序）";
-                if (_projects.Count > 0) ProjectList.SelectedIndex = 0;
+                    : $"「{query}」共 {_projects.Count} 个结果（按{SuggestSortName()}排序）";
             }
             catch (Exception ex)
             {
@@ -604,7 +654,9 @@ namespace YCL
             {
                 _projectVersions = await Modrinth.GetVersionsAsync(project.Id);
                 ResVersion.ItemsSource = _projectVersions;
-                if (_projectVersions.Count > 0) ResVersion.SelectedIndex = 0;
+                var preferred = _projectVersions.FirstOrDefault(v => string.Equals(v.VersionType, "release", StringComparison.OrdinalIgnoreCase))
+                                ?? _projectVersions.FirstOrDefault();
+                if (preferred != null) ResVersion.SelectedItem = preferred;
                 ResInstallBtn.IsEnabled = _projectVersions.Count > 0;
                 ResInstallBtn.Content = project.ProjectType == "modpack" ? "安装整合包" : "下载";
                 ResHint.Text = _projectVersions.Count == 0 ? "没有可下载的文件" : "";
