@@ -9,7 +9,7 @@
     <AssemblyName>YCL</AssemblyName>
     <Product>YCL</Product>
     <AssemblyTitle>YCL</AssemblyTitle>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\YCL.ico</ApplicationIcon>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>

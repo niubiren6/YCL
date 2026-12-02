@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -212,7 +212,7 @@ namespace YCL
                     ShowPage(PageVersionSetup);
                     LoadVersionSetup();
                 }
-                else if (App.AutoPage == "vselect") ShowPage(PageVersionSelect);
+                else if (App.AutoPage == "vselect") VersionSelect_Click(null, null);
                 else if (App.AutoPage == "tasks") NavTasks_Click(null, null);
                 else if (App.AutoPage == "saves") NavSaves_Click(null, null);
                 else if (App.AutoPage == "link") NavLink_Click(null, null);
@@ -1105,7 +1105,79 @@ namespace YCL
 
         private bool _tasksHadItems;
 
-        private void VersionSelect_Click(object sender, RoutedEventArgs e) => ShowPage(PageVersionSelect);
+        private async void VersionSelect_Click(object sender, RoutedEventArgs e)
+        {
+            ShowPage(PageVersionSelect);
+            LoadVersionFolders();
+            await RefreshWithLoadingAsync();
+            LoadVersionFolders();
+        }
+
+        private bool _versionFolderBusy;
+
+        /// <summary>刷新左栏「文件夹列表」（对应 PCL 的版本选择左栏）。</summary>
+        private void LoadVersionFolders()
+        {
+            try
+            {
+                _versionFolderBusy = true;
+                McFolders.EnsureInitialized();
+                var current = McFolders.Current;
+                var defaultPath = McFolders.DefaultPath;
+                var items = McFolders.List
+                    .Select(p => FolderItem.Create(p, current, defaultPath))
+                    .OrderByDescending(f => f.IsCurrent)
+                    .ToList();
+                VersionFolderList.ItemsSource = items;
+                VersionFolderList.SelectedItem = items.FirstOrDefault(f => f.IsCurrent) ?? items.FirstOrDefault();
+
+                if (VersionFolderHint != null)
+                {
+                    var count = McFolders.CountVersions(current);
+                    VersionFolderHint.Text = "当前：" + current + "\n共 " + count + " 个版本";
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "加载文件夹列表失败");
+            }
+            finally
+            {
+                _versionFolderBusy = false;
+            }
+        }
+
+        private async void VersionFolderList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_versionFolderBusy) return;
+            if (!(VersionFolderList.SelectedItem is FolderItem item)) return;
+            if (McFolders.Same(item.Path, Config.Current.McDir)) return;
+
+            var busy = McFolders.BusyReason();
+            if (busy != null)
+            {
+                MsgBox.Warn(busy, "无法切换游戏目录");
+                LoadVersionFolders();
+                return;
+            }
+
+            McFolders.Switch(item.Path);
+            Log.Info("切换游戏目录：" + item.Path);
+            await RefreshWithLoadingAsync();
+            LoadVersionFolders();
+            Notify.Success("已切换到 " + item.Path);
+        }
+
+        private void VersionAddFolder_Click(object sender, RoutedEventArgs e)
+        {
+            FolderBrowse_Click(sender, e);
+            LoadVersionFolders();
+        }
+
+        private void VersionImportPack_Click(object sender, RoutedEventArgs e)
+        {
+            if (CustomEvent.Host is ICustomEventHost host) host.ImportModpack();
+        }
 
         private void VersionSetup_Click(object sender, RoutedEventArgs e)
         {
@@ -2723,6 +2795,7 @@ namespace YCL
             _installed = await Task.Run(() => VersionService.ScanInstalled());
             var items = _installed.Select(v => VersionItem.FromVersion(v, true)).ToList();
             VersionSelectList.ItemsSource = items;
+            if (VersionCountText != null) VersionCountText.Text = items.Count == 0 ? "（空）" : $"共 {items.Count} 个";
             if (items.Count > 0)
             {
                 var last = Config.Current.LastVersion;

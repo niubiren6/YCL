@@ -37,6 +37,92 @@ namespace YCL.UI
             }
         }
 
+        /// <summary>列表副标题：正式版 1.21.7, Fabric 0.16.14（PCL 版本选择同款）。</summary>
+        public string Subtitle
+        {
+            get
+            {
+                var mc = Version?.InheritsFrom;
+                if (string.IsNullOrEmpty(mc)) mc = MinecraftVersionOf(Id);
+                var text = TypeText + (string.IsNullOrEmpty(mc) ? "" : " " + mc);
+                var loader = LoaderOf(Id);
+                if (!string.IsNullOrEmpty(loader))
+                {
+                    var loaderVersion = LoaderVersionOf(Id, loader);
+                    text += ", " + loader + (string.IsNullOrEmpty(loaderVersion) ? "" : " " + loaderVersion);
+                }
+                return text;
+            }
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex McVersionRegex =
+            new System.Text.RegularExpressions.Regex(@"(?:^|-)(\d+\.\d+(?:\.\d+)?)(?:-|$)");
+
+        private static string MinecraftVersionOf(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return "";
+            // Fabric 的 id 是 fabric-loader-<加载器版本>-<MC 版本>，MC 版本在最后
+            if (id.IndexOf("fabric-loader-", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                id.IndexOf("quilt-loader-", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                var dash = id.LastIndexOf('-');
+                if (dash > 0)
+                {
+                    var tail = id.Substring(dash + 1);
+                    if (System.Text.RegularExpressions.Regex.IsMatch(tail, @"^\d+(\.\d+)*$")) return tail;
+                }
+            }
+            var match = McVersionRegex.Match(id);
+            return match.Success ? match.Groups[1].Value : "";
+        }
+
+        private static string LoaderVersionOf(string id, string loader)
+        {
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(loader)) return "";
+            var lower = id.ToLowerInvariant();
+            switch (loader)
+            {
+                case "Fabric":
+                {
+                    const string prefix = "fabric-loader-";
+                    var index = lower.IndexOf(prefix, StringComparison.Ordinal);
+                    if (index < 0) return "";
+                    var rest = id.Substring(index + prefix.Length);
+                    // 形如 fabric-loader-<loader>-<mc>：末尾是纯版本号就当 MC 版本去掉
+                    var dash = rest.LastIndexOf('-');
+                    if (dash > 0)
+                    {
+                        var tail = rest.Substring(dash + 1);
+                        if (System.Text.RegularExpressions.Regex.IsMatch(tail, @"^\d+(\.\d+)*$"))
+                            rest = rest.Substring(0, dash);
+                    }
+                    return rest;
+                }
+                case "Forge":
+                {
+                    var index = lower.IndexOf("forge-", StringComparison.Ordinal);
+                    return index < 0 ? "" : id.Substring(index + "forge-".Length);
+                }
+                case "NeoForge":
+                {
+                    var index = lower.IndexOf("neoforge-", StringComparison.Ordinal);
+                    return index < 0 ? "" : id.Substring(index + "neoforge-".Length);
+                }
+                case "OptiFine":
+                {
+                    var index = lower.IndexOf("optifine_", StringComparison.Ordinal);
+                    return index < 0 ? "" : id.Substring(index + "optifine_".Length);
+                }
+                case "Quilt":
+                {
+                    var index = lower.IndexOf("quilt-loader-", StringComparison.Ordinal);
+                    return index < 0 ? "" : id.Substring(index + "quilt-loader-".Length);
+                }
+                default:
+                    return "";
+            }
+        }
+
         public static VersionItem FromVersion(McVersion v, bool installed)
         {
             var loader = LoaderOf(v.Id);
