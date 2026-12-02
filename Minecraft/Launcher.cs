@@ -55,11 +55,37 @@ namespace YCL.Minecraft
             var nativesDir = version.Folder + "natives";
             ExtractNatives(version, nativesDir);
 
+            // 类路径去重：同一个 group:artifact 只保留最高版本（PCL 的做法）。
+            // 否则整合包 JSON 里同时出现 asm-9.6 与 asm-9.8 时，Fabric 会报
+            // "duplicate ASM classes found on classpath" 直接崩溃。
             var classPath = new List<string>();
             var missingLibs = new List<string>();
+            var byKey = new Dictionary<string, (Library Lib, string Version)>(StringComparer.OrdinalIgnoreCase);
+            var order = new List<string>();
             foreach (var lib in version.Libraries)
             {
                 if (string.IsNullOrEmpty(lib.Path)) continue;
+                if (lib.NativesClassifier != null) continue; // 原生库只解压，不进 classpath
+
+                var key = LibraryKey(lib.Name) ?? lib.Path;
+                var libVersion = LibraryVersion(lib.Name) ?? "";
+                if (!byKey.TryGetValue(key, out var existing))
+                {
+                    byKey[key] = (lib, libVersion);
+                    order.Add(key);
+                }
+                else if (CompareVersions(libVersion, existing.Version) > 0)
+                {
+                    byKey[key] = (lib, libVersion);
+                }
+            }
+
+            var duplicates = version.Libraries.Count(l => l.Path != null && l.NativesClassifier == null) - order.Count;
+            if (duplicates > 0) Log.Info($"类路径去重：移除 {duplicates} 个重复库");
+
+            foreach (var key in order)
+            {
+                var lib = byKey[key].Lib;
                 var p = Paths.Libraries + lib.Path.Replace('/', '\\');
                 if (File.Exists(p)) classPath.Add(p);
                 else missingLibs.Add(lib.Name ?? p);
@@ -343,6 +369,39 @@ namespace YCL.Minecraft
             return major > 1 || (major == 1 && minor >= 20);
         }
 
+        /// <summary>库名 group:artifact:version[:classifier] → group:artifact[:classifier]。</summary>
+        private static string LibraryKey(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            var parts = name.Split(':');
+            if (parts.Length < 2) return name;
+            return parts.Length >= 4 ? parts[0] + ":" + parts[1] + ":" + parts[3] : parts[0] + ":" + parts[1];
+        }
+
+        private static string LibraryVersion(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            var parts = name.Split(':');
+            return parts.Length >= 3 ? parts[2] : null;
+        }
+
+        /// <summary>版本比较：能解析成数字段就按数字比，否则退回字符串比较。</summary>
+        private static int CompareVersions(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a)) return string.IsNullOrEmpty(b) ? 0 : -1;
+            if (string.IsNullOrEmpty(b)) return 1;
+
+            var numberA = System.Text.RegularExpressions.Regex.Match(a, @"^\d+(?:\.\d+)*");
+            var numberB = System.Text.RegularExpressions.Regex.Match(b, @"^\d+(?:\.\d+)*");
+            if (numberA.Success && numberB.Success)
+            {
+                var va = new Version(numberA.Value);
+                var vb = new Version(numberB.Value);
+                var result = va.CompareTo(vb);
+                if (result != 0) return result;
+            }
+            return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+        }
         private static void ExtractNatives(McVersion version, string nativesDir)
         {
             var need = version.Libraries.Where(l => l.NativesClassifier != null && l.Path != null).ToList();
