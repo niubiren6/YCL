@@ -78,6 +78,8 @@ namespace YCL.Core
         public string BackgroundPath { get; set; } = "";
         /// <summary>背景图片不透明度（0~1）。</summary>
         public double BackgroundOpacity { get; set; } = 0.18;
+        /// <summary>版本图标 URL（整合包用，按 URL 共享缓存，不复制到每个实例）。</summary>
+        public Dictionary<string, string> InstanceIcon { get; set; } = new Dictionary<string, string>();
         /// <summary>版本启动后自动进入的服务器（IP 或 IP:端口）。</summary>
         public Dictionary<string, string> InstanceServer { get; set; } = new Dictionary<string, string>();
         /// <summary>版本隔离：0 自动（有 mods 即隔离），1 关闭，2 强制开启。</summary>

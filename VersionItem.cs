@@ -165,13 +165,39 @@ namespace YCL.UI
         /// <summary>优先用从游戏资源里提取的真实图标，其次加载器图标，最后按版本类型选方块图。</summary>
         private static BitmapImage ResolveIcon(string id, string loader, string type)
         {
-            var extracted = IconService.GetIconPath(id);
-            if (!string.IsNullOrEmpty(extracted)) return LoadFile(extracted);
+            // 1. 整合包自带图标：按 URL 走共享缓存（cache\img），不再给每个实例存一份
+            if (!string.IsNullOrEmpty(id) && Config.Current.InstanceIcon != null &&
+                Config.Current.InstanceIcon.TryGetValue(id, out var iconUrl) && !string.IsNullOrEmpty(iconUrl))
+            {
+                var cached = Cache.GetCachedImagePath(iconUrl);
+                if (!string.IsNullOrEmpty(cached))
+                {
+                    var custom = LoadFile(cached);
+                    if (custom != null) return custom;
+                }
+                else
+                {
+                    // 还没缓存过：后台补下载，下次刷新列表就能显示
+                    var url = iconUrl;
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try { Cache.GetImageFile(url); } catch { }
+                    });
+                }
+            }
+
+            // 2. 加载器图标：Fabric → Fabric 图标，Forge → 铁砧，依此类推
             if (!string.IsNullOrEmpty(loader))
             {
                 var loaderIcon = Core.Assets.Load("Blocks\\" + LoaderBlockFile(loader));
                 if (loaderIcon != null) return loaderIcon;
             }
+
+            // 3. 原版：从资源索引 / jar 提取真实图标
+            var extracted = IconService.GetIconPath(id);
+            if (!string.IsNullOrEmpty(extracted)) return LoadFile(extracted);
+
+            // 4. 兜底
             return Core.Assets.Load("Blocks\\" + TypeBlockFile(type));
         }
 

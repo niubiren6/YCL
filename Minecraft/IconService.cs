@@ -18,6 +18,30 @@ namespace YCL.Minecraft
             "icon.png"
         };
 
+        /// <summary>
+        /// 清理旧版本留下的重复图标：带加载器的实例直接用加载器图标，
+        /// 不再从父版本复制一份 vanilla 图标到 YCL\icons。
+        /// </summary>
+        public static void CleanupLoaderIcons()
+        {
+            try
+            {
+                if (!Directory.Exists(CacheDir)) return;
+                foreach (var file in Directory.GetFiles(CacheDir, "*.png"))
+                {
+                    var name = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
+                    if (name.Contains("fabric") || name.Contains("forge") || name.Contains("quilt") || name.Contains("optifine"))
+                    {
+                        try { File.Delete(file); } catch { }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("清理重复图标失败：" + ex.Message);
+            }
+        }
+
         public static string GetIconPath(string versionId)
         {
             try

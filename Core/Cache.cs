@@ -91,6 +91,23 @@ namespace YCL.Core
         /// 默认 7 天有效（文档 §4.8），过期后重新下载；写入用临时文件再改名，避免半个文件。
         /// 注意：文件名固定 .png，实际格式可能是 WebP 等，读取时请用 MyBitmap 按内容嗅探。
         /// </summary>
+        /// <summary>只查本地缓存，不联网（用于列表图标同步显示）。</summary>
+        public static string GetCachedImagePath(string url, TimeSpan? ttl = null)
+        {
+            if (string.IsNullOrEmpty(url)) return null;
+            try
+            {
+                var file = Dir + "img\\" + Path.GetFileName(KeyToFile(url)) + ".png";
+                if (!File.Exists(file) || new FileInfo(file).Length == 0) return null;
+                var life = ttl ?? TimeSpan.FromDays(7);
+                return DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < life ? file : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         public static string GetImageFile(string url, TimeSpan? ttl = null)
         {
             if (string.IsNullOrEmpty(url)) return null;
