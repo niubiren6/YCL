@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using Newtonsoft.Json;
@@ -45,7 +45,10 @@ namespace YCL.Core
         /// <summary>auto（启动测速优选）/ bmclapi / official</summary>
         public string DownloadSource { get; set; } = "auto";
         /// <summary>微软登录用的 ClientId；空 = 不允许微软登录</summary>
-        public string MsClientId { get; set; } = "";
+        /// <summary>内置的微软登录 ClientId（Azure 公共客户端 ID，可在设置页覆盖）。</summary>
+        public const string DefaultMsClientId = "78d291fd-bb25-40b7-9c76-9a97325a8489";
+
+        public string MsClientId { get; set; } = DefaultMsClientId;
         public string LastVersion { get; set; } = "";
         /// <summary>收藏的版本 ID（列表里显示 ★ 前缀）。</summary>
         public List<string> FavoriteVersions { get; set; } = new List<string>();
@@ -163,14 +166,54 @@ namespace YCL.Core
                 {
                     var json = File.ReadAllText(FilePath);
                     var s = JsonConvert.DeserializeObject<Settings>(json);
-                    if (s != null) return s;
+                    if (s != null)
+                    {
+                        SeedSecrets(s);
+                        return s;
+                    }
                 }
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "读取配置失败，使用默认配置");
             }
-            return new Settings();
+            var fresh = new Settings();
+            SeedSecrets(fresh);
+            return fresh;
+        }
+
+        /// <summary>
+        /// 补齐本机凭据：优先读 exe 同级 YCL\Secrets.ini，其次使用内置 ClientId，
+        /// 保证打包后的单文件 exe 开箱即可微软登录。
+        /// </summary>
+        private static void SeedSecrets(Settings settings)
+        {
+            if (!string.IsNullOrWhiteSpace(settings.MsClientId)) return;
+            try
+            {
+                var secrets = Paths.Data + "Secrets.ini";
+                if (File.Exists(secrets))
+                {
+                    foreach (var line in File.ReadAllLines(secrets))
+                    {
+                        var text = line.Trim();
+                        if (text.StartsWith(";") || text.StartsWith("#")) continue;
+                        var index = text.IndexOf('=');
+                        if (index <= 0) continue;
+                        if (!string.Equals(text.Substring(0, index).Trim(), "MsClientId", StringComparison.OrdinalIgnoreCase)) continue;
+                        var value = text.Substring(index + 1).Trim();
+                        if (value.Length == 0) continue;
+                        settings.MsClientId = value;
+                        Log.Info("已从 Secrets.ini 读取 MsClientId");
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("读取 Secrets.ini 失败：" + ex.Message);
+            }
+            settings.MsClientId = Settings.DefaultMsClientId;
         }
 
         public static void Save()
