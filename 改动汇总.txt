@@ -1,0 +1,1593 @@
+﻿YCL（PCL2 复刻）本轮开发改动汇总
+生成时间：2026-12-02
+基线：git HEAD（所有改动均未提交，可一起提交）
+验证：每轮均执行 dotnet build YCL.csproj --no-restore，最终 0 错误 0 警告，输出 bin\Debug\net48\YCL.exe
+
+================================================================
+一、版本管理 + 启动前完整性检查（文档 §7.7 / §8.5）
+================================================================
+新增文件：
+  Minecraft/VersionIntegrity.cs
+    - 检查客户端 jar、依赖库（大小 + SHA1）、资源索引、资源对象、日志配置、父版本链
+    - RepairAsync 只补缺失/损坏文件，不整版本重装；兼容 inheritsFrom（父 json 缺失从官方清单补回）
+修改文件：
+  MainWindow.xaml
+    - 版本选择页提示改为「单击选中，双击设为当前并返回」；新增「检查并补全」按钮
+  MainWindow.xaml.cs
+    - 修复 InstallLoader_Click 中未定义 version 导致的 6 个编译错误
+    - 版本选择：单击选中、双击切换当前版本，重命名/删除/打开目录可用
+    - 重命名：校验非法字符/保留名，同步 json id、子版本 inheritsFrom、设置字典、LastVersion，失败回滚
+    - 删除：普通删除送回收站，Shift 永久删除需输入 Potato；弹窗列出存档/Mod 数量
+    - 启动流程接入完整性检查 + 自动补全，手动入口复用同一套逻辑
+  Minecraft/Launcher.cs
+    - 新增 AnyGameRunning 运行锁，游戏运行中禁止改版本
+  YCL.csproj
+    - 增加 Microsoft.VisualBasic 引用（回收站删除）
+  .gitignore
+    - 忽略构建生成的 *.wpftmp.csproj
+
+================================================================
+二、启动主链路 + 进程监视（文档 §8 / §9）
+================================================================
+新增文件：
+  Minecraft/LaunchOptions.cs
+    - ServerIp / ExtraGameArgs / SaveBatch / Demo / CancelToken
+  Minecraft/LaunchPreflight.cs
+    - 路径 !/; 检查、版本 JSON 状态检查、微软 token 提前 1 小时自动刷新、非中文系统离线试玩判定
+  Minecraft/GameWatcher.cs
+    - 按 PID + 窗口类名（GLFW30/SDL_app/LWCJGL/SunAwtFrame）轮询游戏窗口
+    - 日志五级进度、崩溃关键字检测、WaitForWindowAsync/Kill
+修改文件：
+  MainWindow.xaml
+    - 主窗口支持 PreviewKeyDown（Esc 取消启动）
+  MainWindow.xaml.cs
+    - 启动防重入锁 + Esc 取消；启动成功累加 LaunchCount；崩溃分析移到后台线程避免卡 UI
+  Minecraft/Launcher.cs
+    - Launch 接收 Options：ServerIp 覆盖、ExtraGameArgs/--demo、导出 LatestLaunch.bat
+    - 日志改为脱敏命令（不泄露 AccessToken）；缺库直接报错；按 CRT 规则修复参数引号转义
+    - 公开 GameDirectory
+  Minecraft/JavaFinder.cs
+    - 修复 ReadToEnd 先于 WaitForExit 导致 Java 探测可能永久阻塞的问题
+
+================================================================
+三、预启动环境 + 外置登录 + 进程细节（§8.8 / §8.4 / §8.6 / §8.10）
+================================================================
+新增文件：
+  Minecraft/Prelaunch.cs
+    - 按版本写 options.txt 语言（1.11 前 zh_cn / 1.12 起 zh_CN）与 fullscreen、维护 resourcePacks
+    - 仅微软账号合并 launcher_profiles.json（GB18030，损坏则删档重建）
+    - 离线账号生成 resourcepacks\PCL2 Skin.zip（1.19.3+ 含 9 种 slim/wide 贴图），非离线时移除
+    - 写注册表 HKCU\Software\Microsoft\DirectX\UserGpuPreferences 设置独立显卡
+    - 每步失败只记日志，不阻断启动
+  Minecraft/AuthlibService.cs
+    - 标准 Yggdrasil validate → refresh → authenticate 外置登录（authlib-injector / Nide）
+    - 下载 agent jar 到 YCL 目录，缓存认证服务器元数据
+    - 生成 -javaagent:...=server 与 -Dauthlibinjector.yggdrasil.prefetched=<base64>
+修改文件：
+  Core/Config.cs
+    - Account 新增 ServerUrl/ClientToken/ProfileJson 与 IsAuthlib/IsNide/IsExternal
+    - Settings 新增 OfflineSkinPack/AuthServer/AuthType/ProcessPriority
+  MainWindow.xaml / MainWindow.xaml.cs
+    - 启动页新增「外置」登录 Tab（服务器/类型/账号/密码）
+  Minecraft/Launcher.cs
+    - 按账号类型注入 agent；java 目录追加到 PATH；APPDATA 指向选中的 .minecraft 父目录；按配置设进程优先级
+  Minecraft/LaunchPreflight.cs
+    - 外置账号启动前自动 validate/refresh；试玩判定不再误判外置账号
+
+================================================================
+四、背景音乐（文档 §15.1）
+================================================================
+新增文件：
+  Core/MusicService.cs
+    - winmm mciSendString 播放 YCL\Musics\ 递归枚举的 mp3/wav/wma/m4a/ogg/flac
+    - 随机洗牌避免连续重复、音量/进度、播完自动下一曲、错误曲目自动移除
+修改文件：
+  Core/Config.cs
+    - 新增 MusicMode（0 不播放 / 1 启动时 / 2 关闭时）、MusicVolume
+  App.xaml.cs
+    - OnStartup 启动音乐，OnExit 停止音乐
+  MainWindow.xaml / MainWindow.xaml.cs
+    - 右下角悬浮 ♪ 按钮（左键播放/暂停，右键下一曲）
+    - 设置页加音乐模式、音量、进程优先级、打开音乐目录、离线皮肤包开关
+  MainWindow.xaml.cs
+    - 游戏启动前 PauseForLaunch，结束 finally 中 ResumeAfterLaunch（仅模式 1 生效）
+
+================================================================
+五、本地 Mod 管理补齐 + 更新数据丢失修复（文档 §12）
+================================================================
+修改文件：
+  Minecraft/ModService.cs
+    - 修复严重 bug：更新 Mod 时若新旧文件名相同，Downloader 校验失败会先删旧文件，
+      随后旧代码又删除同一路径，导致更新失败时原文件丢失。改为先下载 .yclupdate.tmp，
+      校验通过后删除旧文件并原子移动，失败保留旧文件。
+    - List 识别 .jar/.litemod 的 enabled/disabled/.old 三种状态，按 EnabledName 去重
+      （启用 > 禁用 > 旧版）；LocalMod 增加 EnabledName/DisplayName，按显示名排序。
+    - 新增 Search 加权搜索（显示名 1 / 文件名 0.6 / 版本 0.2）；SHA1 缓存 6 小时，
+      禁用 Mod 也参与更新检查。
+    - SetEnabled 同名不同内容时用 SHA256 冲突检测并拒绝；Delete 一并处理三种状态变体，
+      支持 Shift 永久删除，否则送回收站。
+    - 新增 InstallFiles 批量安装 jar/litemod。
+  MainWindow.xaml / MainWindow.xaml.cs
+    - Mod 页加搜索框与「安装 Mod…」；删除按钮支持 Shift 永久删除并说明是否可恢复；
+      批量启用/禁用错误汇总后一次提示；≥15 个更新时弹风险确认；更新流程改用 UpdateAsync。
+
+================================================================
+六、整合包导出与安装修复（文档 §13）
+================================================================
+修改文件：
+  Minecraft/ModpackExporter.cs
+    - 修复 BuildDependencies：forge/neoforge 从 1.20.1-forge-47.2.0 中只取加载器版本，
+      不再把 Minecraft 版本拼进依赖；minecraft 字段优先用 inheritsFrom，否则解析版本名开头。
+  Minecraft/ResourceInstaller.cs
+    - 修复 Zip Slip 路径穿越：modrinth.index.json 的 files 路径与 overrides 解压目标
+      均校验必须落在版本目录内，越界路径跳过并记日志。
+    - Forge 整合包在没有可用 Java 时给出明确提示，不再把 null 传给安装器。
+
+================================================================
+七、双平台资源搜索（文档 §12）—— 本轮新增
+================================================================
+新增文件：
+  Minecraft/CurseForge.cs
+    - CurseForge API v1 客户端（gameId=432，x-api-key 鉴权，支持环境变量 PCL_CURSEFORGE_API_KEY）
+    - SearchAsync（classId 映射 mod=6/modpack=4471/datapack=6945/resourcepack=12/shader=6552，
+      加载器 modLoaderType、gameVersion、排序字段映射）、GetVersionsAsync、GetVersionByIdAsync、
+      GetBestVersionAsync；sha1 从 hashes(algo=1) 取，releaseType 映射 release/beta/alpha
+    - 无 API Key 时抛明确异常，由上层降级为「仅 Modrinth」
+  Minecraft/ResourceRepository.cs
+    - 统一资源仓库：双平台并行搜索（Task.WhenAll），单源失败只记日志仍返回另一源
+    - 跨源 IsLike 去重（标题归一化 + 编辑距离相似度 ≥0.88）；加权排序（下载量取对数、
+      Modrinth×5 / CF 数据包×10、有词时相似度+中文名加分）
+    - 中文别名模糊匹配（繁简转换 + AliasMap 别名 + 英文词抽取）
+    - 按项目 Platform 路由 GetVersions / GetVersionById / GetBestVersion
+修改文件：
+  Core/Downloader.cs
+    - GetStringAsync/GetJsonAsync/PostJsonAsync/PostJsonArrayAsync 支持自定义请求头（x-api-key）
+    - POST 增加 3 次重试（原无重试，网络抖动即失败）
+  Core/Config.cs
+    - Settings 新增 ResourcePlatform（all/modrinth/curseforge）、CurseForgeApiKey
+  Minecraft/Modrinth.cs
+    - Categories 增加第五类 datapack（数据包）；ResourceProject/ResourceVersion 增加
+      Platform/GameVersions/Loaders/ProjectId 与 PlatformLabel 徽标字段
+  Minecraft/ResourceInstaller.cs
+    - 依赖下载按 Platform 路由（原写死 Modrinth）；CurseForge 整合包明确提示暂不支持一键安装
+  MainWindow.xaml / MainWindow.xaml.cs / App.xaml
+    - 资源页加「来源」平台切换（全部/仅 Modrinth/仅 CurseForge），切换即重搜并保存偏好
+    - 列表行加平台徽标；搜索/详情/下载全部改走 ResourceRepository
+    - 新增第五类「数据包」分类；预热分类由 4 类扩到 5 类
+    - 修复搜索竞态（旧请求 finally 覆盖新搜索的按钮状态）与分页 offset 重复计算
+    - 修复 files[0] 空列表越界；设置页加 CurseForge API Key 输入框
+
+================================================================
+ 八、联机 EasyTier（文档 §14）—— 前几轮新增
+================================================================
+新增文件：
+  Minecraft/EasyTierService.cs
+    - 邀请码编解码：创建 P+端口十六进制+5位36进制随机码+5位密码；解析兼容【】/[]、
+      大小写、O/I 混淆、v1 旧格式（补 -0105E）、HMCL U/ 前缀提示
+    - EasyTier 二进制：按 CPU 架构（x86_64/i686/aarch64/arm）从 GitHub release 下载
+      easytier-windows-*.zip，校验 ≥2MB，解压改名 easytier-core.exe / easytier-cli.exe
+    - 发现节点：自定义节点优先 → uptime.easytier.cn API（过滤 inactive/未批准/负载 0，
+      国内 MC 中继加权）→ 内置公共节点回退，按健康-负载排序
+    - 进程管理：服务端（-i 10.114.114.114 + tcp/udp-whitelist + peers）与客户端
+      （-d + 4 条 port-forward + peers + latency-first），RpcPortal 端口，启动/停止/进程树清理
+    - peer 刷新：调用 easytier-cli peer 解析延迟/IP/NAT/relay 与角色，计算最低 Ping
+    - UDP 广播 [MOTD]PCL 联机房间[/MOTD][AD]端口[/AD] 到回环 4445（每秒）
+  Core/EasterEggs.cs（已于第九节移除，此处仅记录当时的实现）
+     - 愚人节判定、启动按钮斥力强度（1.25x→0.25x，5 秒闲置回位）、今日人品（日期哈希稳定）、
+       Logo 变 PLC（233 概率/愚人节必变）、第 99 次启动解锁主题提示
+修改文件：
+  Core/Config.cs
+    - Settings 新增 LinkLatencyFirst/LinkNodes/LinkLastInvite/EasyTierVersion
+      （EasterEggEnabled 已于第九节删除）
+  App.xaml.cs
+    - OnExit 停止联机进程，避免残留
+  MainWindow.xaml / MainWindow.xaml.cs
+    - 顶栏加「联机」入口；新增联机页：创建/加入 Tab、端口/邀请码输入、节点下拉、
+      开始/停止、邀请码与 IP 一键复制、Ping/连接数刷新、联机 IP 直接启动游戏
+    - 接入 EasyTierService.StateChanged 状态与日志；stale 刷新令牌取消
+    - （彩蛋联动 UI 已于第九节移除）
+
+================================================================
+九、修复启动崩溃 + 移除彩蛋/条件解锁 —— 本轮新增
+================================================================
+问题现象
+  程序启动即弹出「YCL 遇到了一个错误：在使用 ItemsSource 之前，项集合必须为空。」
+  日志：LoadSettingsToUi() → SetMusicMode.ItemsSource = ...
+原因
+  设置页「背景音乐」下拉框在 XAML 里写了 3 个内联 ComboBoxItem，
+  代码里又给它赋 ItemsSource，WPF 的 ItemsControl 不允许两者共存，直接抛
+  InvalidOperationException，启动流程在 InitAsync 中断。
+
+修复
+  MainWindow.xaml
+    - SetMusicMode 去掉内联 ComboBoxItem，统一由代码设置 ItemsSource
+    - 顺带核查全部 ComboBox：仅 SetPriority / AuthTypeBox 保留内联项，
+      且这两处不再赋 ItemsSource，无同类隐患
+
+移除彩蛋（按需求「彩蛋不要有了」）
+  - 删除 Core/EasterEggs.cs（愚人节、今日人品、Logo 变 PLC、斥力按钮）
+  - MainWindow.xaml：Logo 去掉 Cursor/ToolTip/MouseLeftButtonUp；
+    启动按钮去掉 MouseMove/MouseLeave；设置页去掉「彩蛋」勾选框
+  - MainWindow.xaml.cs：删除 InitEasterEggs / Logo_Click /
+    LaunchButton_MouseMove / LaunchButton_MouseLeave 及 _repelTimer 等字段
+  - Core/Config.cs：删除 EasterEggEnabled
+
+移除条件解锁（按需求「不要有条件解锁的东西」）
+  - 删除「第 99 次启动解锁主题」提示及其依赖的 LaunchCount 计数
+  - Core/Config.cs 删除 LaunchCount；MainWindow 删除成功启动后的累加
+
+验证
+  - dotnet build YCL.csproj --no-restore：0 错误 0 警告
+  - 实际运行 exe，日志 09:54 一次启动无 UI 线程异常，正常加载 4 个本地版本
+    并完成资源分类预热（此前 09:50 每次启动必崩）
+
+================================================================
+十、CurseForge CDN 下载鉴权（2026-07-16 起强制）
+================================================================
+背景
+  CurseForge 官方公告：自 2026-07-16 起，CDN 直链下载
+  （https://edge.forgecdn.net/files/{id}/{subId}/{filename}）强制要求携带 API Key，
+  未携带的请求一律返回 401 Unauthorized。
+  此前代码只在 api.curseforge.com 的接口请求上带 x-api-key，
+  真正下载文件走 CDN 域名时没有带，导致即使申请了 Key 也下载失败。
+
+修复
+  Core/Downloader.cs
+    - 新增 ApplyCdnAuth(request, url)：按目标主机判断，
+      仅对 api.curseforge.com / edge.forgecdn.net / mediafilez.forgecdn.net
+      自动附加 x-api-key（避免把密钥发给第三方域名）
+    - Key 取值顺序：环境变量 PCL_CURSEFORGE_API_KEY → 配置项 CurseForgeApiKey
+    - 接入三处请求：单线程下载、分段并发下载、HEAD 探测
+    - 401 时给出可执行提示：「请到设置页填写有效的 CurseForge API Key」
+  MainWindow.xaml
+    - CurseForge API Key 输入框下方补一行申请指引（console.curseforge.com → Google 登录
+      → 同意条款 → API Keys 生成）
+
+API Key 申请步骤（供参考）
+  1. 打开 https://console.curseforge.com/ ，只能用 Google 账号登录
+  2. 首次进入需同意 CurseForge API Terms of Use
+  3. 如提示创建 Organization，填个人用途即可（例如 "personal launcher"）
+  4. 进入左侧 API Keys 页，点 Generate / 直接复制已有 Key（形如 $2a$10$...）
+  5. 粘贴到 YCL 设置页「CurseForge API Key」，或用环境变量 PCL_CURSEFORGE_API_KEY
+  注意：Key 等同凭据，不要提交进 git；泄露后可在同一页面 Regenerate
+
+验证
+  - dotnet build YCL.csproj --no-restore：0 错误 0 警告
+
+================================================================
+十一、CurseForge 整合包一键安装 + NeoForge 加载器
+================================================================
+背景
+  规格 §12.6 要求支持 7 类整合包格式判别（mcbbs.packmeta / mmc-pack.json /
+  modrinth.index.json / manifest.json / modpack.json 等）。
+  此前只实现了 Modrinth 的 modrinth.index.json，
+  CurseForge 整合包直接抛「当前版本暂不支持一键安装」。
+
+新增能力
+  Minecraft/ResourceInstaller.cs（重构）
+    - InstallModpackAsync 改为统一入口：下载 zip 后按平台分派
+    - 新增 InstallCurseForgePackAsync：
+        · 解析 manifest.json 的 minecraft.version、modLoaders[primary].id
+          （形如 forge-47.2.0 / fabric-0.15.11 / neoforge-21.1.80）
+        · 读取 files[] 的 projectID/fileID，6 并发查 CurseForge 拿下载地址
+        · 下载到整合包实例的 mods\，带 SHA1 校验
+        · required=false 的可选 Mod 仍按默认安装，只记日志
+        · 解压 overrides\（Zip Slip 越界校验）
+        · 作者禁止第三方下载的文件无法获取时，不中断安装，
+          日志与进度里列出缺失清单
+    - 新增 InstallModrinthPackAsync（原逻辑迁出），顺带支持 neoforge 依赖键
+    - 新增 EnsureVanillaAsync：整合包依赖的原版没装时先装原版
+      （此前只装加载器，缺原版 jar 会导致启动失败）
+    - 新增 CopyLoaderJson：加载器版本 json 复制为整合包独立版本
+    - 新增 UniquePackId：同名整合包自动加 -2/-3 后缀，
+      避免覆盖已有实例的存档与配置
+    - ExtractOverrides：Modrinth 与 CurseForge 共用同一套解压逻辑
+  Minecraft/LoaderInstaller.cs
+    - 新增 InstallNeoForgeAsync：47.x（1.20.1 线）走 net/neoforged/forge，
+      1.20.2+ 走 net/neoforged/neoforge，统一 --installClient 静默安装，
+      按新增版本目录识别 neoforge 版本 id
+  MainWindow.xaml.cs
+    - 整合包安装成功后补 TaskCenter.Complete（此前任务一直挂在「进行中」）
+
+仍不支持
+  - Quilt 加载器（会给出明确提示，不影响其它加载器）
+  - HMCL / MMC / MCBBS 格式的整合包（提示手动解压）
+
+验证
+  - dotnet build YCL.csproj --no-restore：0 错误 0 警告
+
+================================================================
+十二、CurseForge 搜索 403：诊断与 Key 测试入口
+================================================================
+现象
+  填入 60 位合法 Key（$2a$10$ 开头）后，搜索仍失败，日志只显示
+  「curseforge 搜索失败（已降级）：请求失败…」。
+
+实测结论（同一把 Key，逐个接口验证）
+  GET /v1/games/432              → 200
+  GET /v1/mods/238222            → 200
+  GET /v1/categories?gameId=432  → 200
+  GET /v1/mods/search?gameId=432 → 403 "Forbidden: API Key missing or invalid"
+  结论：Key 本身有效，是 CurseForge 服务端对「搜索接口」单独拒绝，
+  属于 Key 的搜索权限未生效（社区常见，重新生成 Key 往往可恢复），
+  不是启动器代码问题。
+
+为此新增
+  Minecraft/CurseForge.cs
+    - TestKeyAsync(key)：直接打搜索接口返回「可用 / 403 被拒 / 401 无效」，
+      失败时给出可执行说明
+  MainWindow.xaml / .cs
+    - 设置页 Key 输入框下加「测试 Key」按钮与状态文字，填完即可自检
+  Minecraft/ResourceRepository.cs
+    - 新增 LastWarning：记录本次搜索中失败源的原因
+      （403 / 未配置 Key / 其它），不再静默降级
+  MainWindow.xaml.cs
+    - 搜索结果状态栏追加 LastWarning，例如
+      「双平台 · 共 40 个 · CurseForge 拒绝搜索（403，Key 无搜索权限）」
+
+处理建议（给使用者）
+  1. 到 console.curseforge.com → API Keys 点 Regenerate 重新生成，再粘贴 + 测试
+  2. 确认已创建/加入 Organization，且账号邮箱已验证
+  3. 新 Key 可能需等待几分钟到数十分钟生效
+  4. 仍不行可换一个 Google 账号申请（社区反馈有效）
+
+验证
+  - dotnet build YCL.csproj --no-restore：0 错误 0 警告
+
+================================================================
+十四、CurseForge Key 第二轮：cfc_pat_ 令牌不可用 + 项目 ID 直查通道
+================================================================
+实测（同一台机器、同一时刻，逐接口对比）
+                 旧 Key（$2a$10$…，60 位）   新 Key（cfc_pat_…，72 位）
+  /v1/games/432           200                       403（空响应体）
+  /v1/mods/238222         200                       403（空响应体）
+  /v1/categories          200                       200（CDN 缓存）
+  /v1/mods/search         403 Key 无搜索权限        403 API Key missing or invalid
+结论
+  - 新 Key 是另一种产品线的 Token（cfc_ 前缀），公共 API 全站拒绝，
+    比旧 Key 更不可用；旧 Key 除关键词搜索外一切正常。
+  - 公共 API 只认 console.curseforge.com → API Keys 生成的 60 位 $2a$10$ Key。
+
+代码改动
+  Minecraft/CurseForge.cs
+    - ValidateKeyFormat(key)：本地预检，不联网就能判断 cfc_ 前缀、非 $2a$10$ 前缀、
+      长度≠60 三种错误，并给出「去哪生成正确的 Key」的说明
+    - TestKeyAsync 改为「格式预检 → 基础接口 → 搜索接口」三段，分别报告哪一层失败
+    - GetProjectAsync(projectId)：按项目 ID 直查项目（绕过搜索接口）
+    - LooksLikeId(query)：判断纯数字项目 ID
+  Minecraft/ResourceRepository.cs
+    - 搜索词是纯数字时，额外按 CurseForge 项目 ID 直查并置顶（搜索 403 时的唯一通道）
+    - 403 后进入 10 分钟静默期，切分类不再重复发必然失败的请求
+    - Key 格式不对时直接跳过 CurseForge 请求，只给提示
+    - GetProjectByDependencyAsync：依赖 ID → 项目（详情页前置名称）
+  MainWindow.xaml / .cs
+    - 搜索框提示「也可直接粘贴 CurseForge 项目 ID」
+    - 「测试 Key」结果成功显示绿色；Key 状态文字改为独占一行可换行显示
+    - 设置页补充 403 时改用项目 ID 的说明
+
+================================================================
+十五、下载引擎对齐（§10）+ 资源详情页分组（§12.5）
+================================================================
+Core/Downloader.cs
+  - 新增 HttpStatusException：区分「可重试」与「致命」
+    · 401/403/404 → 立即失败，并翻译成中文可操作提示（CurseForge 需 Key / 文件已被删除）
+    · 429 → 等 10 秒重试，最多 3 次，仍失败给出「被限流」说明
+    · 其余网络错误 → 退避 2s → 0.5s → 8s，共 3 次
+  - 分段并发段数改为读「下载线程数」设置（1-16）；设为 1 时走单线程
+  - 新增全局限速器 SpeedLimiter（令牌桶，250ms 突发窗口），所有线程共享，
+    限制的是总速度；MaxDownloadSpeed=0 时不限速
+  - 镜像与官方源切换逻辑保持：镜像致命错误仍会回退官方源
+Core/Config.cs、MainWindow.xaml/.cs
+  - 新增 MaxDownloadSpeed（MB/s，0=不限速），设置页「下载线程数 / 限速」并排输入
+
+Minecraft/Modrinth.cs
+  - ResourceVersion 新增 GroupKey / MetaText / TypeBadge / GameLabel / LoaderLabel，
+    并按平台差异过滤「加载器名混在 gameVersions 里」的情况
+  - 新增 Modrinth.GetProjectAsync(idOrSlug)，用于解析前置项目
+MainWindow.xaml / App.xaml
+  - 资源详情页原来的版本下拉框换成按「游戏版本 · 加载器」分组的列表卡片
+    （组标题 = 1.20.1 · forge，文件行显示日期/大小，Beta/Alpha 才显示角标）
+  - 选中文件时显示「必选前置 N 个」，并把前置渲染成可点击标签，点击直接跳到该项目详情
+  - 新增模板 VersionFileRow
+MainWindow.xaml.cs
+  - ProjectList_SelectionChanged 拆出 OpenProjectDetailAsync（前置跳转复用）
+  - 新增 ResVersionList_SelectionChanged、ResDep_Click
+
+验证
+  - dotnet build YCL.csproj --no-restore：0 错误 0 警告
+  - 冒烟运行 9s：日志无异常；Key 格式非法时不再产生 403 请求日志
+
+================================================================
+十六、支持 cfc_ 新式密钥（双认证头自动探测）
+================================================================
+背景
+  截图确认：CurseForge for Studios 控制台里有两类密钥
+    · Profile → Profile API key（个人密钥，认证头 Authorization: Key cfc_pat_…）
+    · API 密钥页 → 「组织密钥会给出访问 CurseForge 所有公开游戏仓库」的那一行
+  启动器需要的是后者（能访问包含 Minecraft 的公开仓库）。
+
+代码改动
+  Minecraft/CurseForge.cs
+    - AuthHeaders(key, forceAuthorization)：$2a$10$ 开头用 x-api-key；
+      cfc_ 开头用 Authorization: Key …（两种都发容易触发 WAF，按前缀二选一）
+    - ValidateKeyFormat 不再直接拒绝 cfc_，改为只校验长度
+    - TestKeyAsync：cfc_ 先试 Authorization: Key，旧 Key 先试 x-api-key，
+      任一方案基础接口 200 即认定有效，并回报最终用的是哪种请求头
+    - 403 兜底提示改为「确认填的是组织 API 密钥，而不是 Profile 个人密钥」
+  Core/Downloader.cs
+    - ApplyCdnAuth 对 api.curseforge.com 且 cfc_ 密钥时改发 Authorization: Key；
+      CDN 直链（edge/mediafilez）仍用 x-api-key
+  MainWindow.xaml.cs
+    - 保存设置时若填了 Key 会自动跑一次检测，结果直接显示在 Key 状态行，
+      成功则重置 403 静默期
+
+验证
+  - dotnet build YCL.csproj --no-restore：0 错误 0 警告
+
+================================================================
+十七、CurseForge 403 的真正原因与修复（组织密钥已可用）
+================================================================
+实测（组织 API 密钥，$2a$10$ 开头 60 位）
+  /v1/games/432                                          200
+  /v1/mods/238222                                        200
+  /v1/mods/search?classId=6                              200（40 条/类，五类全通）
+  启动器日志：CurseForge 搜索「」(mod/modpack/datapack/resourcepack/shader) 均 40 个结果
+
+为什么「Key 是对的却报请求错误」
+  1. 之前的 cfc_pat_ 是 Profile 个人密钥（Authorization: Key 认证），公共 API 全站拒绝；
+     组织密钥才是 x-api-key 体系，能访问含 Minecraft 的所有公开仓库。
+  2. CurseForge 的 403 存在抖动：同一 URL、同一 Key，第一次 403、第二次 200（实测复现）。
+     旧代码把 403 当「立即失败」，所以偶发一次抖动就直接报错。
+  3. 直接改 config.json 后没重启、又在设置页点了保存，会用界面里的旧 Key
+     把文件覆盖回去（旧值是 cfc_pat_），于是继续 403。
+
+修复
+  Core/Downloader.cs
+    - GetStringAsync：403 时先等 1 秒重试，最多 3 次再放弃（JSON 接口）
+    - DownloadAsync：403 首次失败先重试一次，之后才按致命错误处理
+  Minecraft/CurseForge.cs
+    - 测试 Key 的探测地址补上 classId=6&sortField=3，与真实搜索参数一致，避免误判
+
+注意
+  - 手工改 config.json 后必须重启程序；在设置页保存会以界面内容为准覆盖文件。
+
+================================================================
+十八、任务管理器、输入校验与整合包格式扩展（文档 §10 / §12.6 / §16）
+================================================================
+
+一、任务管理器（§10.7）
+  Core/Downloader.cs
+    - 新增 DownloadMeter：累计下载字节、瞬时速率（300ms 采样）、活跃连接数、历史峰值
+    - 单连接 / 分段下载的读写循环都会 Add 字节、Enter/Exit 连接计数；
+      断点续传已存在的部分用 Seed 计入，速度曲线不会从 0 突变
+  UI/TaskCenter.cs（重写）
+    - DownloadTask 新增 Cts/Token（可取消）、Stage（当前子步骤）、StatusGlyph（✔/✖/⊘/百分比）
+    - Begin/Report/Complete/Fail/Cancel：Fail 检测到 token 已取消时归为「已取消」而不是失败
+    - 完成与取消的任务 2~3 秒后自动移除；失败任务保留，便于复制错误
+    - Changed 事件供界面刷新；RunningProgress/RunningCount 汇总
+  MainWindow.xaml（任务页重做）
+    - 左栏「任务概览」：总进度条、速度、已下载总量、连接数/并发上限、任务统计
+    - 右栏任务卡片：标题 + 子步骤 + 状态图标 + 取消按钮；失败详情单击复制到剪贴板
+    - 每 300ms 刷新一次；任务全部清空后自动退回主页（主动打开空列表时停留）
+  MainWindow.xaml.cs
+    - 任务列表用 AddHandler 捕获模板内「取消」按钮点击（模板在 App.xaml 无法写事件）
+    - 取消需二次确认；失败详情点击复制
+  App.xaml
+    - TaskRow 模板改造；新增 BoolToVisibility 转换器
+  Converters.cs
+    - 新增 BoolToVisibilityConverter（支持 parameter="invert"）
+
+二、任务取消贯通
+  MainWindow.xaml.cs
+    - 安装原版、安装加载器、下载资源/整合包、补全文件、导出整合包全部传入 task.Token
+    - 各处补 catch (OperationCanceledException)，日志写「已取消」而不是弹失败框
+
+三、输入校验（§10.8）
+  Core/Validate.cs（新增）
+    - FolderName：空值、首尾空格、. / ..、长度、非法字符（\\ / : * ? " < > | ! ;）、
+      结尾点/空格、系统保留名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）、连续空格
+    - FileName、FullPath（含父目录存在性）、Url（仅 http/https）、Integer（范围）、
+      IsShortName（NTFS 8.3）、Duplicate（同名检查）、EnsureFolderName（抛异常版）
+  MainWindow.xaml.cs
+    - 版本重命名在动手改名之前先跑 Validate.FolderName，直接给出中文原因
+
+四、整合包格式扩展（§12.6）
+  Minecraft/LoaderInstaller.cs
+    - 新增 Quilt：GetQuiltLoadersAsync / InstallQuiltAsync（meta.quiltmc.org v3，
+      与 Fabric 共用的 InstallProfileAsync 逐库下载）
+    - 新增 NeoForge 版本列表 GetNeoForgeVersionsAsync：1.20.1 走 net/neoforged/forge，
+      其余按 MC 版本换算前缀（1.20.4→20.4.x、1.21→21.0.x），过滤 beta
+  Minecraft/ResourceInstaller.cs
+    - 不再按平台猜格式，改为读压缩包标志文件：modrinth.index.json / manifest.json /
+      mmc-pack.json 或 instance.cfg / mcbbs.packmeta / modpack.json / 裸 mods 目录
+    - 新增 InstallPortablePackAsync：
+      · MMC：解析 components（net.minecraft / forge / fabric-loader / quilt-loader）
+      · MCBBS：解析 addons（"net.minecraftforge:版本" 这类写法），按 overrides/ 解压，
+        packmeta 里带 files 时顺带下载
+      · HMCL / 裸包：从 .minecraft/ 或 minecraft/ 铺文件；版本号翻包内 versions/<id>/<id>.json
+      · 清单没写加载器时从嵌套版本 json 的 inheritsFrom/id/libraries 推断
+        （quilt-loader-0.20.0、fabric-loader-0.15.11、1.20.1-forge-47.2.0 都能识别）
+      · 推断不出加载器时只装原版并在日志警告，不再直接拒绝安装
+      · 解压跳过 versions/libraries/assets/logs 与各启动器清单文件，保留 mods/config 等
+    - Modrinth 整合包支持 quilt-loader 依赖；CurseForge manifest 支持 quilt 加载器
+    - 可选文件 env.client=optional 逐项询问、unsupported 直接跳过（AskOptionalFile 回调）
+  MainWindow.xaml.cs
+    - 安装页加载器下拉加入 Quilt 与 NeoForge（共 Fabric/Quilt/Forge/NeoForge/OptiFine）
+    - 可选文件询问：是=下载，否=跳过，取消=跳过后续全部
+
+五、磁盘空间预检（§10.6 / §16）
+  Core/Downloader.cs
+    - 下载前检查目标盘可用空间（文件大小 + 20MB 余量），不足直接失败并给出剩余空间；
+      网络盘无法读取时只记警告，不拦截
+
+六、崩溃分析增强（§9.6）
+  Minecraft/CrashAnalyzer.cs（重写）
+    - 规则从 11 条扩到 18 条，并分三档优先级（Java 版本 / 内存参数 / 内存不足 / 启动参数 /
+      显卡 OpenGL / 显卡驱动崩溃 / 文件损坏 → 前置缺失 / 重复 Mod / Mixin / OptiFine 冲突 /
+      加载器不匹配 → 资源与配置 / OpenJ9），输出按优先级排序
+    - 收集范围扩大：latest.log、debug.log、crash-*.txt、hs_err_pid*、crash-reports（近 2 个）、
+      3 分钟内改动的 logs/*.log，最多 8 个文件，每个只读最后 4000 行
+    - 新增可疑 Mod 推断：从错误堆栈里抓 *.jar 名，单独列在结论里
+    - 新增 AnalyzeFiles：支持拖入 .log/.txt/.zip（zip 内取 5 个最大的日志），rar/7z 给出明确提示
+    - 报告改为脱敏版：结论 + 可疑 Mod + 来源文件 + 日志末尾 200 行，
+      把 MC 目录 / YCL 目录 / 用户目录替换成 <MC目录> 等占位符
+  MainWindow.xaml / .xaml.cs
+    - 设置页新增「分析日志 / 压缩包…」按钮：多选日志或 zip → 后台分析 → 弹结论，
+      点「取消」打开报告目录
+
+七、结束游戏按钮（§9.1 / §9.5）
+  Minecraft/Launcher.cs
+    - 记录所有由启动器拉起的进程；新增 KillAll() 强制结束并写日志
+    - 进程退出时从列表移除，正常/异常退出都能清干净
+  MainWindow.xaml.cs
+    - 游戏运行期间启动按钮文字变为「结束游戏」，副标题显示正在运行的版本
+    - 点击后二次确认 → KillAll → 按钮恢复；进程退出事件也会恢复按钮
+    - 启动流程 finally 中按 AnyGameRunning 决定按钮状态，不再 2 秒后无条件复位
+
+验证
+  - dotnet build YCL.csproj --no-restore：0 错误 0 警告
+  - 冒烟运行（--page tasks / --page download）：日志无异常，任务页与下载页正常加载
+  - 用真实导出任务验证任务卡片：导出 1.21 为 mrpack 成功，任务完成后自动移除，无异常
+  - 用临时控制台工程反射调用格式识别：hmcl / mmc / mcbbs / raw 四种压缩包全部识别正确，
+    versions/<id>/<id>.json 的版本推断为 1.20.1
+  - 加载器推断用同一组正则实测：forge 47.2.0、fabric 0.15.11、quilt 0.20.0、neoforge 47.2.0
+  - 崩溃分析用构造日志实测：内存参数不合法 + 内存不足 + 资源异常三条按优先级输出，
+    可疑模组识别为 sodium-extra-0.5.4.jar，脱敏报告正常写出
+
+================================================================
+第八批：通知、消息框、拖放与快捷键（§3.1 / §3.2 / §2.5 / §2.6）
+================================================================
+
+八、左下角通知队列（§3.1）
+  新增 UI/Notify.cs
+    - 队列 + 50ms 泵：每 tick 出队一条，同时最多 20 条
+    - 相同文本重复触发不叠新卡片，改为抖动 260ms 并重置停留时间
+    - 停留时长 = (800 + 字数.Clamp(5,23) × 180) ms
+    - 入场：上移 10px + 淡入 180ms；退场：下沉 6px + 淡出 180ms
+    - 四类语义色只用于左侧 3px 色条（成功 #2E7D5B / 警告 #B26A00 / 错误 #C0392B / 信息 #3A3A3C），
+      卡片保持白底黑字，不破坏项目黑白基调
+    - 可从任意线程调用；IsHitTestVisible=False，不挡下层按钮
+  MainWindow.xaml / .cs
+    - 根 Grid 增加左下角 HintHost，构造时 Notify.Attach(HintHost)
+
+九、自绘消息框（§3.2）
+  新增 UI/MsgBox.cs
+    - API：Info / Warn / Error / Confirm / YesNo / Show（三按钮）/ Input / Select
+    - 同步阻塞（DispatcherFrame 嵌套消息循环），调用点不必改成 async
+    - 遮罩覆盖整窗：自动跨根 Grid 的所有行（修掉了被压在 48px 标题栏里的问题）
+    - 入场 170ms（缩放 0.96→1 + 上移 10→0）；退场 130ms（缩到 0.97 + 淡出）
+    - Enter 触发主按钮；Esc 依次 取消 → 次按钮 → 主按钮
+    - 输入框自动聚焦并全选；选择框聚焦列表
+    - 错误语义的主按钮改为红字描边而非实心，降低误触
+    - 主窗未加载时回退系统 MessageBox
+  MainWindow.xaml.cs / App.xaml.cs
+    - 39 处 MessageBox.Show 迁移为 MsgBox（覆盖 OK / OKCancel / YesNo / YesNoCancel）
+    - 「整合包可选文件」改为三按钮：下载 / 跳过 / 全部跳过
+    - 离线账号三选框改为：试玩 / 正常启动 / 取消
+
+十、拖放与快捷键（§2.5 / §2.6）
+  拖放
+    - 拖拽经过窗口时按内容给复制光标，识别不了就禁止落点
+    - authlib-injector:yggdrasil-server:<url> 文本 → 写入 AuthServer、切到外置登录页并提示
+    - .xaml → 明确提示当前版本不支持自定义主页（不假装支持）
+    - 全部为 .jar/.litemod → 安装到当前版本 mods 目录
+    - 单个 .zip/.mrpack 且含整合包标志文件 → 确认后后台安装，进入任务管理器
+    - 单个 .zip 但不是整合包，或 .log/.txt → 崩溃分析
+  快捷键
+    - Esc：启动中取消启动；副页返回（原有）
+    - Enter：启动页且焦点不在输入框/下拉框/列表时启动游戏
+    - F5：刷新当前页（版本列表 / 存档 / 任务 / 设置 / Mod）
+    - 鼠标侧键 XButton1/2：返回上级
+  新增 ResourceInstaller.InstallLocalPackAsync
+    - 从本地文件安装整合包，格式判别与下载安装共用 DispatchPackAsync
+    - DetectFormat 改为 public，供拖放时先判断是不是整合包
+
+十一、调试入口
+  --uicheck：启动后演示四类通知 + 确认框 + 输入框，用于界面自检
+  （与规格 §1.6 的 --test 同类，不是彩蛋）
+
+验证
+  - dotnet build YCL.csproj --no-restore：0 错误 0 警告
+  - 截图核对通知：白卡片 + 左侧绿/橙/红色条，长文本自动换行，多条堆叠不错位，
+    过期自动淡出
+  - 截图核对消息框：遮罩覆盖整窗、卡片居中、标题/正文/按钮排版正确；
+    按 Enter 关闭后退回界面，后续通知正常显示
+  - 冒烟运行 --page tasks：日志无异常
+
+================================================================
+十九、.minecraft 多目录管理（文档 §7.7）
+================================================================
+新增文件：
+  Core/McFolders.cs
+    - 列表存 config.json 的 LaunchFolders，当前目录仍是 McDir，切换后 Paths 立即跟随
+    - 自动发现：%APPDATA%\.minecraft、程序目录、程序目录一级子目录、各固定磁盘根目录
+    - 路径校验：禁 ! / ;、必须绝对路径、父目录存在、写临时文件探测权限
+    - 新建：自动建 versions\ 与 launcher_profiles.json（UTF-8 无 BOM）
+    - 重命名：目录 + 列表 + McDir 同步；跨配置键迁移（内存/Java/JVM/自动进服/LastVersion）
+    - 移出列表：至少保留一个目录；移出当前目录时自动切到首项
+    - 删除：拒绝磁盘根目录、启动器自身目录、系统默认 .minecraft；删除后回退当前目录
+    - BusyReason：游戏运行中或任务页有进行中任务时拒绝切换/增删
+    - AutoEnableIsolation：根 mods ≥3 个 jar、versions ≤3、且没有任何版本自带 mods → 自动开版本隔离
+修改文件：
+  Core/Config.cs
+    - 新增 LaunchFolders（List<string>）
+  App.xaml.cs
+    - 启动时 McFolders.EnsureInitialized()，日志记录当前目录与已知目录数
+  MainWindow.xaml
+    - 设置页顶部改为「游戏目录」区：下拉切换 + 添加已有/新建/重命名/打开目录/刷新/移出列表/删除
+    - 下方提示当前路径与版本数量
+  MainWindow.xaml.cs
+    - LoadSettingsToUi 改走 LoadFolderUi；保存设置不再直接写 McDir（由下拉切换即时保存）
+    - 新增 FolderBrowse/Create/Rename/Open/Refresh/Remove/Delete 与 PickFolder（WinForms 文件夹选择框）
+    - 删除流程：两次确认 + 输入 Potato（区分大小写）
+  YCL.csproj
+    - 引用 System.Windows.Forms（仅用于 FolderBrowserDialog，不启用 UseWindowsForms，避免类型歧义）
+验证
+  - 反射测试 20 项全通过：新建/重名拒绝/非法名拒绝/重命名/列表同步/McDir 与 Paths 跟随/
+    添加已有/重复拒绝/删除/自动回退/无效路径拒绝/根目录拒绝删除
+
+================================================================
+二十、版本修改（文档 §11.7）
+================================================================
+新增文件：
+  Minecraft/VersionEditor.cs
+    - Inspect：从原始 json 的 libraries/mainClass 识别 fabric/quilt/forge/neoforge/optifine/liteloader，
+      读取加载器版本；原版版本号优先取 inheritsFrom，否则从 id 正则推断（含快照号）
+    - Rename：文件夹、<id>.json、<id>.jar 一起改名，json 内 id 同步；失败自动回滚目录名；
+      配置键迁移（InstanceMemory/InstanceJava/InstanceJvmArgs/InstanceServer/LastVersion）
+    - RebuildAsync：装「原版 + 新加载器」→ 迁移用户数据 → 旧目录送回收站 → 迁移配置
+      用户数据：mods/resourcepacks/shaderpacks/saves/config/scripts/datapacks/options*.txt/
+      servers.dat/usercache.json/PCL/YCL；目标已存在的文件不覆盖
+    - 同 id 重装（如修复同版本 Fabric）直接返回，不迁移不删除
+修改文件：
+  MainWindow.xaml
+    - 版本设置页新增「修改版本…」；左栏加 ScrollViewer（小屏下按钮不再被裁掉）
+  MainWindow.xaml.cs
+    - 修改版本菜单：重命名 / 更换加载器 / 修复文件 / 打开文件夹
+    - 更换加载器：选类型 → 拉版本列表（默认选中当前版本）→ 风险确认 → 任务页进度
+    - 修复文件：VersionIntegrity.Check → Describe 摘要 → RepairAsync，缺失 0 时直接提示完整
+验证
+  - 反射测试 21 项全通过：识别 Fabric 与原版/加载器版本、改名（文件夹/json/jar/id 字段）、
+    配置键迁移、重名与非法名拒绝、用户文件迁移且不覆盖、快照与各 id 格式推断
+
+================================================================
+二十一、动画引擎、窗口入场与帮助中心（文档 §4.1 / §2.4 / §3.5）
+================================================================
+新增文件：
+  UI/Animation.cs
+    - 轻量动画引擎：DispatcherTimer 15ms（约 60fps）在 UI 线程推进，同名 key 先停后建
+    - 缓动：Linear/In/Out/InOut/EaseOutBack/EaseInBack/EaseOutElastic/EaseOutQuint
+    - 组合：FadeIn / SlideFadeIn（淡入+上移）/ ScaleFadeOut / CountTo
+    - Speed 全局倍率，Stop/StopAll 可取消
+  Core/HelpCenter.cs
+    - 目录 YCL\Help\，一条目 = 一个 json（Title/Description/Keywords/Logo/Types/IsEvent/EventType/EventData）+ 同名 xaml
+    - 首次使用自动写入 6 条内置帮助：快速开始 / Java / 崩溃 / Mod 与整合包 / 联机 / 常见问题
+    - 搜索权重 Title 1、Description 0.5、Keywords 1.5，带字符交集模糊匹配；空查询按「指南置顶」
+    - Render：替换 {date}{time}{user}{version} 等占位符 → 去掉 x: 前缀属性 → 花括号转实体 →
+      XamlReader 解析；无根节点时自动补 StackPanel + xmlns；解析失败给可读错误而不是崩溃
+    - 缓存 + Invalidate，支持用户直接改文件
+修改文件：
+  MainWindow.xaml
+    - 顶栏新增「帮助」；新增 PageHelp：左侧搜索/类型筛选/条目列表，右侧标题+说明+正文
+  MainWindow.xaml.cs
+    - NavHelp 首次加载并强制重读帮助目录；搜索与类型筛选实时刷新；选中条目渲染正文
+    - ShowPage 增加 PageHelp，并对换页做 200ms 淡入 + 上移（§2.4）
+    - 窗口入场（§1.7）：内容区 Opacity 0→1、Y 46→0，EaseOutBack，330ms
+验证
+  - 帮助中心测试 19 项全通过：内置条目数量/标题/正文、搜「崩溃」首位命中、搜 java、
+    guide/faq 筛选、无结果、6 条正文全部可渲染、占位符替换、自定义条目加载/渲染/搜索
+  - 截图核对：帮助页左侧 6 条列表正常，右侧正文分段标题与正文排版正常
+  - 截图核对：设置页游戏目录区按钮完整，版本设置页三个按钮不溢出
+
+================================================================
+二十二、标记替换（文档 §3.4）
+================================================================
+新增 Core/Placeholders.cs
+  - {pcl_version} {version_code} {identify} {path} {path_temp} {pcl_md5} {pcl_sha1}
+    {date} {time} {java} {minecraft} {version} {forge/fabric/neoforge/quilt/liteloader/optifine}
+    {user} {login} {uuid} {hint} {cave}
+  - {setup:键}：反射读 Config，bool 输出 True/False，double 用不变文化
+  - {varible:键:默认}（兼容 {variable:}）：读写 Config.CustomVariables
+  - 识别码 = 机器名+用户名+安装路径的 MD5 前 16 位分组；exe 的 md5/sha1 懒计算
+  - ToShortPath 走 GetShortPathName，失败原样返回；Escape 做 XML 转义
+修改 Core/HelpCenter.cs
+  - ReplaceMarkers 改为委托 Placeholders.Replace，帮助正文与主页行为一致
+
+================================================================
+二十三、自定义主页（文档 §5.4）
+================================================================
+新增 UI/CustomHome.cs
+  - 模式 0 默认 / 1 本地 YCL\Custom.xaml / 2 内置示例 / 3 联网（缓存 Cache\CustomRemote.xaml）
+  - 本地文件缺失时自动写教学文件；联网每次启动拉取，失败保留旧缓存
+  - 解析前做标记替换；缺 xmlns 的片段自动补 StackPanel；用到 ycl:/pcl: 时自动注入
+    clr-namespace:YCL.UI;assembly=YCL；去掉 x:Name 避免重名
+  - 解析失败返回可读错误面板（原因 + 文件位置），不崩主页
+  - 没写 Style 的按钮自动套 GhostButton，避免系统灰渐变出戏
+修改 Core/Config.cs
+  - CustomHomeType / CustomHomeUrl / CustomVariables / HintCustomCommand / HiddenHints
+修改 MainWindow.xaml
+  - 启动页右栏拆成 DefaultHome 与 CustomHomeHost（ScrollViewer + ContentControl）
+  - 右下角「恢复默认主页」按钮（避开音乐按钮）
+  - 设置页新增「自定义主页」MyCard：模式下拉、联网 URL、编辑/生成教学/打开目录/刷新
+修改 MainWindow.xaml.cs
+  - InitCustomHomeAsync / RefreshCustomHome / SetHomeMode / 生成教学 / 拉取远程 / 拖入 .xaml 导入
+  - 保存设置时一并写回主页配置
+验证
+  - 自动化测试：示例解析、按钮事件挂载、占位符替换、本地缺失自动生成、坏文件不崩溃、
+    无命名空间片段可解析
+  - 截图核对：示例主页与生成后的本地主页排版正常、按钮自动换行、恢复按钮不重叠
+
+================================================================
+二十四、自定义事件（文档 §3.6）
+================================================================
+新增 UI/CustomEvent.cs
+  - 附加属性 CustomEvent.Events / EventType / EventData；ButtonBase 挂 Click，
+    其它元素挂 MouseLeftButtonUp（handledEventsToo，且跳过内部按钮的重复触发）
+  - 25 种类型（中英文别名）：
+    OpenUrl OpenFile OpenFolder OpenHelp RunCommand LaunchGame CopyText RefreshHome
+    RefreshPage RefreshHelp TodayLuck OptimizeMemory CleanTemp ShowMsgBox Hint PageChange
+    ImportModpack InstallModpack DownloadFile SetSetting WriteSetting SetVariable
+    WriteVariable JoinRoom CheckUpdate
+  - EventData 用 | 切 Arg0/Arg1，参数执行前也过一遍占位符替换
+  - HintCustomCommand=False 时，14 种有副作用的操作先弹「继续 / 继续且不再提示 / 取消」
+  - 实现：只允许 http/https；命令走命令行隐藏窗口；今日人品按日期+账号哈希稳定生成；
+    内存优化 GC + SetProcessWorkingSetSize；清理只动 YCL 自己的 Cache 与 %TEMP%\YCL；
+    下载走 Downloader + TaskCenter；设置/变量写入走反射与字典，可只改内存或落盘
+  - ICustomEventHost 由 MainWindow 实现：切页、刷新、启动、帮助、整合包、联机、检查更新
+修改 MainWindow.xaml.cs
+  - 自定义事件宿主；拖入 .xaml 改为真正导入并启用
+验证
+  - 自动化测试 25 种类型全部识别、中文别名、大小写/下划线、未知类型
+  - UI 验证：点「说句好话」左下角出现通知；点「启动游戏」弹出三按钮安全确认；
+    日志可见「自定义事件：Hint」「自定义事件：LaunchGame」
+
+================================================================
+二十五、自绘控件与交互增强（文档 §4.4 / §4.5）
+================================================================
+新增 UI/Controls.cs
+  - MyCard：白底圆角+阴影、标题/副标题、点标题折叠（高度 + 箭头旋转动画）、
+    SetContentBuilder 延迟构建；重写 ContentProperty 支持 XAML 直接写子元素
+  - MyHint：Info/Success/Warn/Error 四套语义色（只染左侧 3px 条 + 浅底），
+    可「不再提示」并写入 Config.HiddenHints，按 RememberKey 记忆
+  - MyLoading：圆环旋转 + 进度百分比 + 错误红叉，IsActive/Progress/ShowText/Fail
+  - MyScroll.Smooth：滚轮 300ms 缓动，ComboBox/多行 TextBox/Slider/Popup 内不接管，
+    鼠标按下即停
+修改 MainWindow.xaml
+  - 版本选择页说明换成可关闭的 MyHint；新增扫描遮罩（MyLoading + 文案）
+  - 设置页与帮助页 ScrollViewer 启用平滑滚动
+修改 MainWindow.xaml.cs
+  - RefreshWithLoadingAsync：目录刷新/切换时显示加载环，最少 350ms
+修改 Core/HelpCenter.cs
+  - 新增「自定义主页与事件」条目；内置条目改为缺什么补什么，不再整体跳过
+
+================================================================
+二十六、本轮验证
+================================================================
+  - dotnet build：0 错误 0 警告
+  - EvTest 自动化 31 项全通过（占位符 8、事件类型 6、主页 7、控件 5、其它）
+  - 冒烟：--page settings 正常启动，日志无异常
+  - 截图核对：示例主页、本地主页、错误面板、设置页自定义主页卡片、
+    帮助页新条目、安全确认弹窗、通知提示
+
+================================================================
+二十七、列表项 MyListItem（文档 §4.4）
+================================================================
+新增 UI/ListItem.cs
+  - 五列 Grid：Logo / 勾选指示 / 标题+副标题 / 小标签 / 悬停按钮 + 箭头
+  - 子控件用 getter 懒创建：只设 Title 的项不会产生副标题、标签、按钮区、箭头
+  - Logo 接受字符、ImageSource、本地图片路径、http(s)：
+    图片在第一次滚进视口后才解码（复用 LazyLoad），字符直接当图标，默认画方块轮廓
+  - Type：None / Clickable（自动显示箭头）/ RadioBox / CheckBox
+    选中动画弹性缩放；RadioBox 支持 GroupName 互斥，取消同组其它项
+  - 右侧按钮：ObservableCollection<MyListAction>，未悬停时收起（不占宽度），
+    悬停后再淡入；按钮点击抛 ActionClick 路由事件（带 Tag）
+  - 菜单虚拟化：MenuItems 只存轻量描述，第一次右键 / 点「⋯」时才创建 ContextMenu；
+    版本行的菜单含 启动游戏 / 版本设置 / 打开版本文件夹 / 重命名 / 删除
+修改 MainWindow.xaml
+  - 版本列表模板改为 MyListItem（单选点与 ListBoxItem.IsSelected 双向绑定）
+  - 新增 VersionCardRemote 给下载页的可安装版本（可选但无安装后操作）、
+    VersionCardCompact 给存档页的版本列表（只展示，不挂操作）
+  - 模板从 App.xaml 移到 Window.Resources，方便直接绑定后台事件
+修改 MainWindow.xaml.cs
+  - VersionRow_Action：确认该行确实是本地已安装版本后，先选中再用 Tag 复用现有的
+    启动/设置/目录/重命名/删除逻辑（下载页的远程版本不会误触发启动）
+
+================================================================
+二十八、页过渡与加载层（文档 §4.5）
+================================================================
+新增 UI/PageTransition.cs
+  - PageState 九状态枚举：Empty / LoaderWait / LoaderEnter / LoaderStay / Exit /
+    ContentEnter / Stay / PageExit（Exit 同时用于加载层与内容退场）
+  - MyPageLoader：白底遮罩 + 圆环 + 文案，PageLoaderInit / PageLoaderRestart /
+    LoaderExit，状态自动从 Enter 走到 Stay，退场后隐藏回到 Empty
+  - PageTransition.Enter：子元素逐个 ±16px 上移淡入，间隔 25ms（只取一层容器，
+    避免整页只有一个壳时动画看不出来）
+  - PageTransition.Exit：整页淡出 + 上移后隐藏
+  - PageTransition.LeftEnter：整块 0.985→1 缩放 + 淡入
+  - 每个元素记 token，连续切页会取消上一条动画并复位位移/透明度，不会残影
+修改 MainWindow.xaml
+  - 版本扫描遮罩换成 MyPageLoader
+修改 MainWindow.xaml.cs
+  - ShowPage 改成真正的过渡：旧页盖在上层 130ms 淡出，新页子元素依次进场；
+    同一页重复调用直接返回，快速连点也不会叠加
+  - RefreshWithLoadingAsync 走 PageLoaderInit → Restart → LoaderExit
+
+================================================================
+二十九、懒加载与滚动条（文档 §4.5 / §4.7）
+================================================================
+新增 UI/LazyLoad.cs
+  - LazyLoad.IsInViewport：找最近的 ScrollViewer，用 TransformToAncestor 判断是否进入视口
+  - LazyLoad.Once：已在视口内立即执行，否则挂 LayoutUpdated/Loaded 等第一次可见；
+    虚拟化回收时可 Cancel
+  - MyVirtualizingElement：先占位（PlaceholderHeight），进入视口后调用 Builder
+    原位替换为真实控件，失败显示可读错误而不是白屏
+修改 App.xaml
+  - 全局 ScrollBar 样式：10px 细轨、圆角滑块、无箭头按钮；
+    滑块透明度 常态 0.30 / 悬停 0.55 / 拖动 0.85，横向自动切换方向与高度
+
+================================================================
+三十、本轮验证
+================================================================
+  - dotnet build：0 错误 0 警告
+  - UiTest 自动化 44 项全通过：
+    懒创建 10、类型与勾选 6、按钮与事件 5、菜单虚拟化 5、Logo 4、
+    虚拟化容器 4、加载层状态 6、页过渡 4
+  - 截图核对：版本选择页（单选点/标签/悬停按钮/⋯/右键菜单）、
+    下载页窄列表（标题不再被按钮挤没）、存档页紧凑模板、设置页与帮助页滚动条
+  - 冒烟：--page vselect / download / settings 正常，日志无新增异常
+
+================================================================
+三十一、图片与图标（文档 §4.8 / §4.4）
+================================================================
+新增 UI/Image.cs
+  - MyBitmap：
+    · Decode(byte[]) 按内容嗅探格式，支持 PNG/JPG/BMP/GIF/TIFF、WebP、SVG
+    · Decode(path) 先复制到内存再解码，读完立即放句柄，不占用文件
+    · FromWebP 用原生 libwebp（WebPDecodeRGBA → RGBA 转 BGRA），缺 dll 时只警告一次
+    · FromSvg 极简解析 path/rect/circle/ellipse/polygon/polyline，
+      支持 fill / stroke / stroke-width / style 内联与 #RGB、#RRGGBB、rgb()、颜色名
+    · Clip / RotateFlip（GDI+ 枚举值有别名，按 0~7 处理而不是按名字 switch）
+      / Save(PNG) / Scale（等比缩小，不放大）
+    · BrushToImageSource、ToImageSource（ImageSource / byte[] / 路径 / SVG 文本 / Image / Brush）
+  - ImageCache：
+    · URL SHA1 命名，7 天有效期，内存缓存上限 240 张
+    · 6 并发下载、同一 URL 的请求合并、失败后 10 分钟内不再重试
+    · 写盘用临时文件再改名；提供 TryGet（只读缓存）、LoadAsync、Invalidate、Clear、Size
+  - MyImage（继承 Image）：
+    · Source 可赋 http(s) 地址、本地路径、SVG 文本、byte[]、ImageSource
+    · 加载中/失败显示 NoIcon，失败回退 FallbackSource，Delay=True 时滚进视口才联网
+    · XAML 请写 Src（Image.Source 本身是依赖属性，写 Source 会绕过缓存直接当 Uri 加载）
+    · Refresh() 清掉该 URL 的缓存并重新加载
+新增 Assets/NoIcon.png
+  - 64×64 圆角灰底问号占位图；资源缺失时 MyImage 也会现画一个同样的占位
+新增 Assets/native/libwebp.dll、libsharpyuv.dll
+  - WebP 解码原生库，随程序复制到输出根目录
+修改 YCL.csproj
+  - 引用 System.Drawing；Assets\native\*.dll 用 Link 复制到输出根
+修改 Core/Cache.cs
+  - GetImageFile 增加 TTL（默认 7 天）、临时文件原子写入、下载失败回退已有旧文件；
+    注释说明文件名固定 .png 但内容可能是 WebP，读取要用 MyBitmap
+修改 UI/ListItem.cs
+  - Logo 的 http 图标改走 ImageCache（6 并发 + 内存缓存 + 7 天），不再每次 new WebClient
+  - 本地图标改 MyBitmap.Decode + Scale(96)，支持 WebP 与 SVG
+修改 Minecraft/Modrinth.cs
+  - 新增 Icon 属性（XAML 里 Logo="{Binding Icon}" 之前绑不到任何东西），
+    IconUrl 变化时同时通知 Icon
+修改 MainWindow.xaml / MainWindow.xaml.cs
+  - 移除 PrefetchIcons 全量预下载，改为列表滚进视口按需加载
+  - 资源详情页标题行加 44×44 MyImage 图标（真实图片，失败显示占位）
+  - 打开详情用 PageTransition.Enter（子元素逐个上移淡入，MyPageRight），
+    返回列表用 PageTransition.LeftEnter（整块缩放淡入，MyPageLeft）
+
+================================================================
+三十二、本轮验证
+================================================================
+  - dotnet build：0 错误 0 警告
+  - imgtest 独立工程 46 项全通过：
+    PNG/WebP/SVG 解码与嗅探 12、SVG 形状与颜色 6、裁剪/旋转/保存/缩放 8、
+    ImageCache 缓存与过期 10、MyImage 加载/回退/换源 8、旧 Cache.GetImageFile 3
+  - 截图核对：Mod 资源列表图标正常（Fabric API / Sodium / Iris 等真实图标），
+    资源详情页标题左侧 44×44 图标显示正常
+  - 冒烟：--page download 正常，日志无新增异常
+
+================================================================
+三十三、主题引擎与设置页重构（文档 §4.9 / §5.1~§5.4）
+================================================================
+新增 UI/Theme.cs
+  - 15 套预设：天空蓝/湖水青/薄荷绿/龙猫绿/橄榄绿/落日橙/琥珀黄/枫叶红/
+    樱花粉/葡萄紫/雾霭蓝灰/石墨灰/深海蓝/熔岩红/青柠（色相+饱和度+明度）
+  - Theme.Refresh(hue, sat, light, dark)：按 HSL 生成
+    ColorBrush1~8（8 级明度）、Gray1~8，以及 Bg/Bg0/Bg1、Card、Surface/Surface2、
+    Ink/Ink2、Muted、Line/Line2、Hover、Selected、BarBg/BarInk、Accent/AccentHover、
+    Danger、Success、HalfWhite
+  - 换肤方式：资源里的 SolidColorBrush 是同一实例，能改 Color 就直接改
+    （所有 StaticResource 引用一起变），被冻结才替换资源（DynamicResource 生效）
+  - 深色模式：独立的一套明度梯度，主色自动提亮，避免压深底看不清
+  - Level(i) / Brush(key) / Hsl(h,s,l) 供代码动态生成控件配色
+修改 App.xaml
+  - 新增 Surface、Surface2、Muted、Line2、Danger、Success、AccentHover、
+    HalfWhite、ColorBrush1~8、Gray1~8
+  - 主题色统一改用 DynamicResource；TextBox、ComboBox、GhostButton、
+    ProgressBar、滚动条、列表项等的写死颜色全部接到主题画刷
+  - 新增样式 SettingsTab（左栏分类，选中项左侧显示主色指示条）
+    与 ThemeSwatch（主题色块，选中显示主色描边）
+修改 Core/Config.cs
+  - 新增 ThemeName / ThemeHue / ThemeSat / ThemeLight / DarkMode
+  - 新增 LogoType（文字 / 图标+文字 / 纯图标）、BackgroundStretch、BackgroundBlur
+  - 新增 HiddenNavs（隐藏的顶栏页）、AnimSpeed、UpdateNotify、SpeedLimitIndex
+  - MaxDownloadSpeed 由 int 改为 double（低档位是 0.1~1.5 MB/s，整型会被抹成 0）
+修改 Core/Downloader.cs
+  - 限速桶改用 double，支持 0.1 MB/s 级的小限速
+修改 MainWindow.xaml
+  - 设置页重排为左栏四项（启动 / 个性化 / 其他 / 联机，联机按文档强制隐藏）
+    + 右侧四个面板，底部固定「保存」；左栏底部「初始化本页」
+  - 启动：游戏目录、内存滑杆（分段刻度 + 三段指示条 + 上限说明）、
+    Java 路径与列表、窗口宽高/全屏/优先级/版本隔离、JVM 参数 + GC、
+    离线皮肤、崩溃分析入口
+  - 个性化：背景图片（透明度/模糊/适应方式）、Logo 样式、15 主题色块 +
+    色相/饱和度/明度滑杆 + 深色模式、音乐、自定义主页、功能隐藏
+  - 其他：下载源、资源平台、线程与限速滑杆、微软 ClientId、
+    CurseForge Key 与测试、更新提示、动画速度、缓存目录与清空、
+    识别码与复制
+  - 联机：延迟模式、自定义节点、EasyTier 版本、节点状态、重置缓存
+  - 原先写死的浅色（#FAFAFB、#F2F2F7、#E5E5EA、#AEAEB2 等）改为主题画刷
+修改 MainWindow.xaml.cs
+  - 设置页加载/保存按新控件重写；切分类 130ms 上移淡入
+  - 内存滑杆分段映射：0.3~1.5G 每档 100M、1.5~8G 每档 500M、
+    8~16G 每档 1G、16G 以上每档 2G；档位上限按文档公式再留 1GB 给系统
+  - 限速滑杆分段：0-14→(v+1)×0.1、15-31→(v-11)×0.5、32-41→(v-21)、42 不限速
+  - 线程滑杆 1~64，超过 32 给出卡顿提示
+  - 主题：色块点击 / 滑杆微调 / 深色模式都即时换肤并写回配置
+  - Logo 三种样式用 Inlines 拼「◆ + YCL」，菱形取主色
+  - 背景图支持填充裁切 / 完整显示 / 拉伸 + 高斯模糊（0~40px）
+  - 功能隐藏：勾选后隐藏顶栏页，F12 临时全部显示
+  - 「初始化本页」按当前分类重置（个性化不删外部图片与音乐），二次确认
+  - 缓存目录打开、图片缓存清空、识别码复制、节点状态页、联机缓存重置
+修改 App.xaml.cs
+  - 新增 --settab（打开设置页后切到指定分类）与 --theme（启动后按预设名热换肤）
+    两个自检参数
+
+================================================================
+三十四、本轮验证
+================================================================
+  - dotnet build：0 错误 0 警告
+  - 逐页冒烟 home / download / settings / tasks / saves / link / help：
+    日志 0 条 [E]
+  - 截图核对：
+    · 设置页三项分类与右侧内容排版正常，内存显示 2000 MB、上限 30000 MB
+    · 个性化页 15 个主题色块 8+7 排列，选中项描边正确
+    · 深色模式（葡萄紫）：背景/卡片/输入框全部转深色，无白块，文字可读
+    · --theme 落日橙 运行中热换肤：按钮、选中指示条、色块描边、背景同时变橙
+    · 主页与下载页在蓝主题下配色正常，资源图标正常
+  - UIA 自动化：点击「保存」后 config.json 写入 MemoryMB=2000、
+    SpeedLimitIndex=42、MaxDownloadSpeed=0、DownloadThreads=8、AnimSpeed=1
+
+================================================================
+三十五、启动层与主窗口补充（文档 §1 / §2 / §5.2）
+================================================================
+修改 App.xaml.cs
+  - 单实例：Local\YCL.Launcher.SingleInstance 互斥量；重复启动时
+    找到已有窗口 ShowWindow + SetForegroundWindow 激活，然后自身退出
+  - 新增启动参数：
+    · --gpu      兼容模式，RenderOptions.ProcessRenderMode = SoftwareOnly
+    · --memory   启动后输出工作集 / 私有内存 / GC 堆
+    · --test     环境自检（数据目录可写、游戏目录、版本数、Java 数、配置项、进程位数）
+    · --update   供外部更新器调用，提示已是最新版本后退出
+  - 环境检查：32 位进程、临时目录不可用时给出通知提示
+  - 自检信息以自绘消息框展示，便于用户直接截图反馈
+修改 MainWindow.xaml
+  - 右下角改为附加按钮组（竖向）：回到顶部 ↑ / 结束游戏 ■ / 任务 ≡ / 音乐 ♪
+  - 新增样式 FloatingButton（圆形、主题色描边、悬停变色）
+  - 版本列表菜单新增「收藏版本」「取消收藏」
+  - 版本卡标题改绑 VersionItem.Title（收藏版本带 ★ 前缀）
+修改 MainWindow.xaml.cs
+  - 回到顶部：找当前页最高的可滚动区域，300ms 缓动回到 0；
+    只在主滚动区滚动超过 120px 时显示按钮（列表内部滚动不触发）
+  - 结束游戏：二次确认后调用 Launcher.KillAll()，并刷新启动按钮状态
+  - F11 最大化 / 还原；F12 临时显示被隐藏的页签
+  - OnSourceInitialized 挂 WM_GETMINMAXINFO：最大化时贴合显示器工作区，
+    不遮挡任务栏（WindowStyle=None 的常见问题）
+  - 版本收藏写入 Config.FavoriteVersions，收藏后重建列表刷新星标
+修改 Core/Config.cs
+  - 新增 FavoriteVersions（收藏的版本 ID 列表）
+修改 VersionItem.cs
+  - 新增 IsFavorite / Title；FromVersion 时按配置打星
+
+================================================================
+三十六、本轮验证（第二批）
+================================================================
+  - dotnet build：0 错误 0 警告
+  - 单实例：第二个进程启动后日志记录「已有实例在运行，激活它并退出」，退出码 0
+  - --test：自检弹窗显示数据目录可写=是、游戏目录存在、已安装 4 个版本、
+    Java 2 个、配置项 51 个、进程 64 位
+  - 截图核对：
+    · 右下角仅显示 ≡ / ♪（无游戏运行时 ■ 隐藏，页面顶部 ↑ 隐藏）
+    · 收藏版本在列表中显示「★ fabric-loader-0.20.1-1.21.1」
+  - 逐页冒烟 home/download/settings/tasks/saves/link/help/vselect/vsetup：
+    日志 0 条 [E]
+
+================================================================
+三十七、正版改皮肤与披风（文档 §6.7 / §6.8）
+================================================================
+新增/修改 Minecraft/SkinService.cs（在原「皮肤头像」基础上扩展）
+  - CapeInfo：Id / Alias / Url / IsActive / Name（中文名）
+  - SkinProfile：Name / Uuid / SkinUrl / Variant / Capes / HasCape
+  - TokenExpiredException（401，要求刷新令牌后重试）、SkinApiException（其余失败，带 Mojang 的错误文本）
+  - GetProfileAsync(token)：GET /minecraft/profile，解析 skins[0].url、variant、capes[]（state=ACTIVE）
+  - ParseProfile(JObject)：纯解析，便于离线测试
+  - ValidateSkinFile(file)：只收 64×64 / 64×32 的 PNG，且 ≤ 24 KB，返回给用户看的原因
+  - UploadSkinAsync(token, file, slim)：multipart POST /minecraft/profile/skins，字段 file + variant
+  - SetCapeAsync(token, capeId)：capeId 为空走 DELETE /capes/active，否则 PUT {"capeId":...}
+  - DownloadSkinAsync(url)：复用图片缓存（7 天 TTL）
+  - Invalidate(uuid)：清 "skinurl|<uuid>" 的查询缓存
+  - CapeName(alias)：50 条中文别名映射（Migrator / Minecon20xx / Turtle / CherryBlossom …），
+    大小写不敏感，未知别名原样返回
+  - RenderBody / RenderBodyFrom：把 64×64 或 64×32 皮肤画成 16×32 正面全身（腿→身体→手臂→头，
+    含帽子/夹克/袖子/裤腿叠加层），再近邻放大；64×32 旧皮肤用右臂右腿镜像补左臂左腿；
+    纤细（slim）模型按 3 像素宽手臂取图
+
+修改 Core/Cache.cs
+  - 新增 Remove(key)：删文本缓存（内存 + 磁盘）
+  - 新增 RemoveImage(url)：删图片缓存文件（换皮肤后旧图不再命中）
+
+修改 MainWindow.xaml
+  - 账户区「登录 / 退出登录」右侧新增「皮肤与披风」按钮（仅微软账号可见）
+  - 根 Grid 新增 SkinOverlay（ZIndex 150）：遮罩 + 820×580 卡片
+    · 左：356 高的全身预览（NearestNeighbor）+ 46×46 头部预览 + 模型名
+    · 右：模型下拉（经典 4 像素 / 纤细 3 像素）、皮肤文件框 + 选择…、上传到 Mojang、
+      恢复默认皮肤、格式说明、分隔线、披风下拉 + 应用 + 刷新、状态行
+
+修改 MainWindow.xaml.cs
+  - SkinButton_Click：打开面板并淡入；SkinOverlay_Click / SkinClose_Click / Esc 关闭
+  - EnsureMsTokenAsync(force)：过期或强制时用 RefreshToken → 重新走微软登录 → 写回配置
+  - WithMsTokenAsync：先按现有令牌调用，401 时刷新令牌重试一次（§6.7 / §6.8 的强制重登）
+  - LoadSkinAsync：拉 profile → 填模型与披风列表 → 下载皮肤 → 渲染预览
+  - FillCapes：首项「不显示披风」，按 ACTIVE 选中；无披风时给出获取途径提示
+  - SkinPick_Click：文件对话框 + 尺寸/大小校验 + 立即本地预览
+  - SkinUpload_Click：上传 → 清皮肤缓存 → 刷新预览与账户头像 → 通知
+  - SkinReset_Click：现场生成 64×64 全透明 PNG 上传，等价于不穿皮肤
+  - CapeApply_Click：按下拉项调用 PUT/DELETE → 更新本地 ACTIVE 状态 → 通知
+  - SkinModelChanged：切换经典/纤细时用同一张图重渲染（手臂宽度不同）
+  - ShowSkinPreview / ShowDefaultSkin / SetSkinStatus / WriteTransparentSkin
+  - UpdateAccountUi 里控制「皮肤与披风」按钮可见性；Enter/Esc 优先给面板
+  - 新增 --skin 自检入口（假账号 + 本地皮肤，不联网）
+
+修改 App.xaml.cs
+  - 新增 AutoSkinPanel 与 --skin 参数
+
+修改 UI/MsgBox.cs
+  - 正文超过 420 字时套 ScrollViewer（MaxHeight 330），避免崩溃分析这类长文本溢出窗口
+
+================================================================
+三十八、崩溃分析扩充到 46 类（文档 §9.6）
+================================================================
+修改 Minecraft/CrashAnalyzer.cs
+  - Rule 表改写为 R(name, priority, advice, params keywords) 形式，共 46 条：
+    · 第一优先级 19 条：Java 版本不兼容 / Java 位数不匹配 / 路径含中文或特殊字符 /
+      找不到 Java / 内存参数不合法 / 堆内存不足 / 元空间不足 / 本地内存不足 / 启动参数错误 /
+      显卡或 OpenGL 初始化失败 / 显卡驱动崩溃 / OpenGL 版本过低 / 游戏文件缺失或损坏 /
+      系统运行库缺失 / 磁盘空间不足 / 文件被占用 / 权限不足 / 网络或端口错误 / 防病毒拦截
+    · 第二优先级 17 条：缺少前置模组 / 缺少 Fabric API / 模组重复 / 注册表冲突 / Mixin 冲突 /
+      Mixin 目标不存在 / OptiFine 与 Forge 冲突 / OptiFine 与优化模组冲突 / 加载器版本不匹配 /
+      Forge 加载失败 / 模组与游戏版本不匹配 / 客户端服务端混用 / 光影崩溃 / 数据包 / 资源包 /
+      模组配置损坏 / 世界存档损坏
+    · 第三优先级 10 条：空指针 / 类型转换 / 未捕获异常 / 资源或配置 / OpenJ9 / 音频设备 /
+      输入法 / 系统时间 / 编码乱码 / 显示模式
+  - MatchRules 抽成独立匹配函数：先 1 层再 2 层，只有都没命中才跑 3 层
+    （否则任何崩溃都会被 NullPointerException 抢答）
+  - IsFailureLine 改为 FailureTokens 列表，补充 cannot / unable / missing / corrupt / 拒绝 / 无法 等判定词
+  - 堆内存规则去掉泛化的 "java.lang.OutOfMemoryError"，避免吞掉 Metaspace / Direct buffer 子类
+  - 新增 RuleCount / RuleNames / SelfCheck / VerifyAll / AnalyzeText（离线分析一段日志，便于自检）
+
+================================================================
+三十九、本轮验证（第三批）
+================================================================
+  - dotnet build：0 错误 0 警告
+  - 皮肤自检工程 skintest（临时，测完删除）：34 项全过
+    · 4 个默认皮肤 Steve/Alex/Ari/Noor 全身渲染均 160×320，头部 96×96
+    · 64×32 旧皮肤镜像补齐正常；全透明皮肤可渲染
+    · 校验：64×64 通过，16×16 / 128×128 / 非 PNG / 不存在 全部拒绝并给中文原因
+    · 32 个披风别名全部有中文名；profile 解析（皮肤地址 / slim / 2 件披风 / ACTIVE）正确
+  - 崩溃分析自检工程 crashtest（临时，测完删除）：23 项全过
+    · 规则 46 条，SelfCheck 与 VerifyAll 均无异常，规则名无重复
+    · Java 版本不兼容不误报空指针；堆内存/Mixin+OptiFine/低优先级兜底 分别命中
+    · 正常日志与空日志都能给出兜底结论
+    · 可疑模组推断 somemod.jar / anotherlib-2.1.jar，排除 minecraft
+    · 报告文件生成、<MC目录> 脱敏、三段结构齐全
+    · 混合多原因按优先级排序，元空间不足排在第一条
+  - 截图核对：浅色 / 深色主题下的「皮肤与披风」面板
+    · 全身预览清晰、下拉框与按钮排版正常、长文本不溢出
+  - 逐页冒烟 launch/download/settings/vselect/vsetup/tasks/saves：日志 0 条 [E]
+
+================================================================
+三十九、登录方式与设置导入导出（文档 §6.1 / §5.3）
+================================================================
+修改 Core/Config.cs
+  - 新增 ServerLogin（0 正版或离线 / 1 仅正版 / 2 仅离线 / 3 仅 Nide / 4 仅 Authlib）
+  - 新增 ExportJson()：导出前清空 Accounts 与 CurseForgeApiKey，避免把凭据带出去
+  - 新增 ImportJson()：先探测是不是 YCL 的设置文件，再覆盖；账号、密钥、空 McDir 保持本机值
+
+修改 MainWindow.xaml
+  - 三个登录页签从「三列 Grid」改成居中的 StackPanel（固定 74 宽），按登录方式隐藏后自动收拢
+  - 设置 → 启动 → 新增「登录方式」下拉（五项）+ 说明文字
+  - 设置 → 其他 → 新增「设置备份」：导出设置… / 导入设置… + 提示行 + 说明
+
+修改 App.xaml
+  - 新增 PasswordBox 全局样式：与 TextBox 同一套圆角/内边距/高度/焦点边框
+    （原来用默认模板，深色下是直角白底且高度只有十几像素）
+
+修改 MainWindow.xaml.cs
+  - UpdateTabs：按 ServerLogin 计算允许的页签；强制 Nide/Authlib 时自动选中外置页并切类型；
+    当前页签不被允许时自动落到可用的第一个
+  - RestoreAccount：先设 AuthServerBox/AuthTypeBox 再 UpdateTabs，避免被强制项覆盖
+  - LoadSettingsToUi / SaveSettings_Click 读写 ServerLogin，保存后立即 UpdateTabs
+  - ExportSettings_Click（SaveFileDialog，默认文件名带日期）/ ImportSettings_Click
+    （确认 → Config.ImportJson → LoadSettingsToUi + Anim.Speed + UpdateTabs + RefreshCustomHome 即时生效）
+
+================================================================
+四十、本轮验证（第四批）
+================================================================
+  - dotnet build：0 错误 0 警告
+  - 皮肤：skintest 34 项、崩溃分析：crashtest 23 项、设置：settest 19 项，均全过（测试工程已删除）
+  - 登录方式截图核对：
+    · ServerLogin=2 → 只显示「离线」页签，离线面板展开居中
+    · ServerLogin=4 → 只显示「外置」页签，外置面板展开，类型下拉选中 authlib-injector
+    · ServerLogin=0 → 三个页签居中显示
+  - 设置截图核对：「登录方式」下拉在游戏目录之后、说明不被截断；「设置备份」两个按钮与说明完整
+  - 逐页冒烟 launch/download/settings/vselect/vsetup/tasks/saves：日志 0 条 [E]
+
+================================================================
+四十一、界面视觉重构（设计系统层）
+================================================================
+[目标] 用户反馈「界面太丑」。不增加功能，只重做视觉层：建立可复用的设计令牌与控件外观，
+       让浅色/深色两种主题共用同一套层级规则。
+
+[设计令牌 - App.xaml]
+  - 新增 CardPanel 样式：卡片统一为「白色底 + 1px Line 描边 + 16 圆角」。
+    不用阴影做层次（阴影会糊 ClearType 文字），改用描边，深浅两色下都锐利。
+  - 新增 GlossBrush：主按钮顶部 22% 白到透明的光泽层，给纯色块一点体积感。
+  - 新增 AccentSolid / AccentSolidHover：专供「实心底 + 白字」的按钮。
+    深色主题下 Accent 本身要提亮（当前景色用），白字压在上面只有 2.4:1；
+    实心底单独压到 L=0.455，白字 5.0:1，达到 WCAG AA。
+  - 新增 BarLine / OnAccent 占位，顶栏用 1px 半透明白分隔。
+
+[控件重做]
+  - PrimaryButton：Grid 叠「底色 + 光泽 + 内容」，hover 换 AccentSolidHover 并上移 1px，
+    按下光泽消失，禁用改 Muted；外包 DropShadowEffect（BlurRadius 12 / ShadowDepth 3）。
+  - GhostButton：默认改为 Card 底 + Line2 描边（原来是全透明，落在白卡上看不出边界），
+    hover 背景 Hover + 描边 Muted。
+  - 新增 TextButton：无边框文字按钮，用于日志「复制 / 清空」与「← 返回」。
+  - 新增 SegmentedTab：三段式分段控件（外框 Surface2 + 1px 描边，选中项白底加粗）。
+    选中态走 Tag=1 交给 ControlTemplate，不再由代码直接改 Background
+    （本地值优先级高于模板触发器，会盖掉样式）。
+  - BarButton：加 Tag=1 选中态（#33FFFFFF 胶囊 + 4px 高底部主色指示条 + 半粗）。
+  - 新增 WindowButton：最小化/关闭自绘 Path 图标，关闭键 hover 变 #E81123（MultiTrigger）。
+  - 新增 Slider 全局样式：6px 圆角轨道 + 18px 圆形滑块（描边 Accent，hover 放大到 20px），
+    左半段用 Accent 填充，替代系统默认的细线加小方块。
+  - 新增 LogTextBox：无描边、透明底、11.5 等宽、自动换行。
+  - TextBox / PasswordBox 模板重做：
+    · 内容区不再 VerticalAlignment=Center（固定高度下会把文字压成一条线），改由
+      VerticalContentAlignment 控制；
+    · 聚焦时描边变 Accent；
+    · 支持占位提示：Tag 当占位文字，Text 长度 0 或为 null 时显示灰字。
+  - FloatingButton：38→34，加淡阴影，默认不透明度 0.62，hover 恢复 1，避免压住日志。
+  - TabButton：加 Tag 触发器，选中变 Accent 实心 + 白字（联机页在用）。
+
+[顶栏]
+  - 深色顶栏保留（与 PCL2 一致），但加 1px 底部 BarLine、Logo 前加 22×22 圆角主色方块。
+  - 导航字号 13、内距 12,7，间距由 4 收到 2；新增当前页高亮 UpdateNavHighlight()：
+    ShowPage 时按页面映射到 Nav 按钮，版本选择/版本设置归到「启动」下。
+    初始页不走 ShowPage，所以初始化时补一次。
+
+[启动页重排]
+  - 左栏 380→自适应，账户头由「居中竖排」改「头像 + 名字横排」：56px 圆角头像 + 16px 名字，
+    长 ID 不再换行占位。
+  - 登录方式由三个描边按钮改分段控件；输入框撑满栏宽（原来固定 170 居中）。
+  - 「当前版本」去掉套娃灰卡，改成 1px 分隔线 + 11 号标签 + 17 号版本号。
+  - 启动按钮 52→56，主文案 15→16，副标题改固定 #B8FFFFFF（原来绑 Line2，
+    在蓝底上对比不足）。
+  - 新增「启动摘要」块（Surface 底 + 描边）：内存分配、Java 选择，填补中段空白；
+    UpdateStartupSummary() 在 SetCurrentVersion 与保存设置后刷新。
+  - 右栏：版本信息卡重排为「标题 + 副标题 + 键值网格 + mods + 分隔线 + 按钮」，
+    目录改等宽单行省略（原来换行后会压到 mods 行），完整路径放 ToolTip。
+  - 日志卡加「复制 / 清空」按钮与圆角内框，高度 210→292。
+
+[其他页面]
+  - 19 处 `Background=Card CornerRadius=14` 的卡片统一换成 CardPanel 样式。
+  - 设置页：保存区加分隔线与 16px 间距；删掉右侧被浮动按钮压住的「修改后点保存生效」
+    （SaveHint 已有反馈）；内存刻度条 6px→3px 并降到 65% 不透明。
+  - 任务页空状态：单行「暂无任务」改成图标 + 主副文案居中。
+  - 版本选择页：返回按钮改 TextButton，删除按钮描边文字转 Danger。
+  - 联机页：修复右侧「房间信息」卡漏写 Grid.Column="1" 导致两栏叠在左列、右半页全空的
+    布局 bug；页签统一为分段控件，进入页面时补选中态。
+  - 版本设置页：左栏长标签加 TextWrapping（「自动进入服务器…」原来被卡片右边缘切断）；
+    Mod 管理 8 个按钮由散落的横排改成 Surface 工具条 + UniformGrid 四列两行；
+    搜索框补占位提示，删除按钮文字转 Danger。
+
+[验证]
+  - dotnet build：0 错误 0 警告
+  - 九页冒烟 launch/download/settings/tasks/saves/link/vselect/vsetup/help：均 0 条 [E]
+  - 浅色 / 深色截图逐页核对；主按钮实测像素 #1A6ECF（深色）、#1A73E8（浅色）
+  - shot/pick.py：临时写的手写 PNG 解码器，用于取像素核对颜色（非项目代码）
+
+================================================================
+十三、待提交状态
+================================================================
+已修改（git tracked）：
+  .gitignore, App.xaml, App.xaml.cs, Core/Config.cs, Core/Downloader.cs, Core/Cache.cs,
+  Converters.cs, MainWindow.xaml, MainWindow.xaml.cs, VersionItem.cs, Minecraft/CrashAnalyzer.cs,
+  Minecraft/SkinService.cs,
+  Minecraft/JavaFinder.cs, Minecraft/Launcher.cs, Minecraft/LoaderInstaller.cs,
+  Minecraft/ModService.cs, Minecraft/ModpackExporter.cs, Minecraft/Modrinth.cs,
+  Core/HelpCenter.cs, Minecraft/ResourceInstaller.cs, UI/TaskCenter.cs, YCL.csproj
+新增（git untracked）：
+  Assets/NoIcon.png, Assets/native/libwebp.dll, Assets/native/libsharpyuv.dll,
+  Core/HelpCenter.cs, Core/McFolders.cs, Core/MusicService.cs, Core/Placeholders.cs,
+  Core/Validate.cs,
+  Minecraft/AuthlibService.cs, Minecraft/CurseForge.cs, Minecraft/EasyTierService.cs,
+  Minecraft/GameWatcher.cs, Minecraft/LaunchOptions.cs, Minecraft/LaunchPreflight.cs,
+  Minecraft/Prelaunch.cs, Minecraft/ResourceRepository.cs, Minecraft/VersionEditor.cs,
+  Minecraft/VersionIntegrity.cs, UI/Animation.cs, UI/Controls.cs, UI/CustomEvent.cs,
+  UI/CustomHome.cs, UI/Image.cs, UI/LazyLoad.cs, UI/ListItem.cs, UI/MsgBox.cs, UI/Notify.cs,
+  UI/PageTransition.cs, UI/Theme.cs
+已删除：
+  Core/EasterEggs.cs（本轮移除）
+其他：.workbuddy/ 为工作区日志，可不提交；改动汇总.txt 为本文件，按需要决定是否一起提交。
+
+================================================================
+四十二、按桌面问题清单重做（六条全部落地）
+================================================================
+需求来源：C:/Users/Lenovo/Desktop/新建 文本文档.txt（6 条）
+
+一、启动页只留正版 / 离线，版本信息与日志退出启动页
+  - 登录页签由三段改两段（正版 / 离线）；外置登录按需求下线：TabExternal 与 ExternalPanel
+    保留为隐藏控件（清空旧配置反序列化时的引用），UpdateTabs 里强制 allowExternal=false，
+    从设置恢复外置账号时自动回落到正版/离线；设置页「登录方式」删掉 Nide / Authlib 两项。
+  - 启动页改成单张居中卡片（472 宽）：账户头 + 皮肤入口 + 两段登录 + 启动摘要（内存/Java 一行）
+    + 启动按钮 + 版本选择/版本设置。右侧「当前版本信息」卡与「运行日志」卡整块删除，
+    版本信息只在「版本设置」页出现。
+  - 日志不再常驻：OnLogWritten 改为写入 600 行环形缓冲；游戏非 0 退出时弹出崩溃提示层
+    （标题 / 版本目录 / 崩溃分析摘要 / latest.log 末尾 200 行 + 启动器日志 / 复制日志 /
+    打开报告目录 / 关闭）。自检参数新增 --crash。
+
+二、外壳与音乐
+  - 去掉根 Border 的 1px 描边（外圈白边），窗口四边直接是背景。
+  - 顶栏黑条删除：顶部改为 48px 透明标题条（页面名 + 最小化/关闭），背景是随主题色变化的
+    径向+线性渐变（Backdrop / BackdropGlow），浅色 alpha 0x26、深色 0x38，呈现朦胧色晕。
+  - 导航整体搬到左侧 210px 侧栏（苹果/主流风格）：Logo、分组「游戏」（启动/下载/任务/存档）、
+    「更多」（联机/帮助）、底部分隔线 + 设置；选中项浮起成主题色胶囊，图标用矢量 Path。
+    侧栏可拖动窗口，半透明背景（SidebarBg）压在色晕上。
+  - 音乐功能整体移除：设置页「背景音乐」区块、右下角 ♪ 浮层按钮、启动/退出时的暂停与恢复、
+    Core/MusicService.cs、Config.MusicMode / MusicVolume 全部删除。
+
+三、下载流程
+  - 原版页默认筛选改为「正式版」（FilterNames 顺序调整，默认 Index 0）；不再自动选中第一行。
+  - 原版页只保留「可安装版本」列表（整宽单卡）；右栏版本详情删除。单击任一行跳到新的
+    PageInstall 安装页：版本号 / 类型 / 发布时间 / 加载器（类型+版本+安装）/ 安装按钮 /
+    打开版本目录 / 进度条 / 安装日志，左上角「← 返回下载」（返回时清空选中，便于再次点同一行）。
+  - 加载动画三处：版本清单（ManifestLoading）、资源列表首次加载/切分类（ResourceLoading，
+    覆盖列表区域）、加载器版本（LoaderHint 文案 + 下拉框禁用）。
+  - 热门一次 50 条（PopularPageSize=50）；搜索仍 20 条一页，加载更多按各自步长累加。
+  - 版本类型显示改中文（release→正式版、snapshot→快照、old*→旧版本，VersionItem.TypeText）。
+
+四、联机（EasyTier 下载 404 根因）
+  - 官方资产名从 v2.6 起带版本号：easytier-windows-x86_64-v2.6.4.zip。原代码拼成
+    easytier-windows-x86_64.zip → 必然 404，创建房间直接失败。改为带版本号命名，
+    并保留旧命名作最后一次尝试；默认版本 v2.2.2 → v2.6.4，用户填 2.6.4 会自动补 v。
+  - 下载顺序：ghfast.top → gh-proxy.com → github.moeyy.xyz → 直连，整体预算 240 秒；
+    全部失败再查 GitHub API 的 latest release 资产兜底。
+  - 解压后整目录复制（之前只复制两个 exe，缺 wintun.dll 等依赖，即使下载成功也建不了虚拟网卡）。
+  - 架构映射修正：arm64 / x86_64 / i686（原来是 aarch64 / arm，Windows 包没有这两个名字）。
+
+五、镜像与启动卡顿
+  - 下载源默认改「自动」：App 启动时后台对 BMCLAPI 与官方各拉一次清单测速（6 秒超时），
+    谁快用谁（Downloader.ProbeSourceAsync / CurrentSource）；设置页三档：自动 / BMCLAPI / 官方。
+  - 所有 JSON 请求（版本清单、加载器版本等）在镜像失败时自动回退官方地址，不再只重试同一个
+    坏镜像；文件下载本身早已是镜像→官方两跳。
+  - 启动卡顿真因：InitAsync 里 JavaFinder.Scan 同步跑 5.8 秒，窗口和版本列表都堵在后面。
+    改为后台扫描 + 回主线程刷新列表与启动摘要；实测首个页面出现时间 6.5s → 1.3s。
+  - 热门预热由「6 个分类 × 2 平台 = 12 次请求」改成「6 秒后只预热 Mod 一次」，
+    不再和版本清单抢带宽。
+
+六、顺手修的视觉问题
+  - 输入框占位提示：原来 DataTrigger 写在 ControlTemplate.Triggers 里、且 ph 上带本地
+    Visibility，导致文字与占位叠在一起；改为 ph 自带 Style（默认 Collapsed，Text 为空时 Visible）。
+  - 设置页所有固定 Width（640/620/…）改 MaxWidth + Stretch，侧栏占位后右侧内容不再被卡片裁掉。
+  - MyPageLoader 背景/文字改用主题资源，深色下不再闪白块。
+  - MsgBox 遮罩改为同时跨行跨列：侧栏出现后只盖住左列会把消息框切成两半。
+
+[验证]
+  - dotnet build YCL.csproj：0 错误 0 警告
+  - 九页冒烟 launch/download/settings/tasks/saves/link/vselect/vsetup/help：均 0 条 [E]
+  - 截图核对：浅色启动页、深色启动页、下载（正式版默认、50 条热门）、安装页、设置页、联机页、
+    版本设置页、崩溃提示框（--crash）
+  - 启动耗时：日志时间戳 15:04:43.7 → 15:04:49.6（改前）对比 15:05:52.9 → 15:05:54.1（改后）
+  - EasyTier 资产地址已用 GitHub API 核对存在；gh-proxy.com 实测可下（本机 50KB/s，属测试网络）
+
+================================================================
+四十三、按第二份桌面问题清单重做（四条全部落地）
+================================================================
+需求来源：C:/Users/Lenovo/Desktop/新建 文本文档.txt（15:30 更新，共 4 条，与上一轮六条完全不同）
+
+一、登录界面简洁化（不俗、不老化）
+  - 主按钮彻底换掉十年前的「玻璃按钮」：去掉 GlossBrush 白色顶部高光与 DropShadow，
+    改为随主题色生成的纯色系微弱深浅渐变（Theme.PrimaryGradient / Hover / Pressed），
+    12px 圆角 + 1px 8% 白内描边，hover 只提亮并上浮 1px。深色/浅色都重新算过对比度。
+  - 新增 TextTab 样式：纯文字 + 底部 2px 主色指示条（不是按钮块）。登录方式由
+    「灰底胶囊分段控件」换成两个文字页签「正版 / 离线」，下面一条细分隔线。
+  - 删掉「离线登录」按钮：昵称输入框改 TextChanged + 450ms 去抖自动保存
+    （ApplyOfflineName，限制 1~16 位 ASCII 字母/数字/下划线），下方一行说明
+    「输入昵称即自动保存，直接点启动游戏即可」。RestoreAccount 回写时用
+    _suppressOfflineSync 抑制循环；OfflineLogin_Click 保留入口供自定义主页事件调用。
+  - 启动按钮副标题前景由 #B8FFFFFF 提到 #D9FFFFFF，可读性更好。
+
+二、Mod 图标 + 版本设置 / Mod 管理分离（联网调研过）
+  - 调研参考：PCL2 的「版本选择 → 版本设置」用子页签分别管理 Mod 管理 / 内存 / Java /
+    启动参数；Prism Launcher 的「编辑实例」是左侧 Tab 列表（Mods / Settings / Java）。
+    共同点：设置与 Mod 列表不并排挤在一屏，而是同一个版本下的两个子页。
+  - ModRow 模板里「一坨白」（Surface2 底 + 灰色立方体线框）换成 jar 包图标：
+    淡主色圆角底（ColorBrush1/2）+ 罐身/罐盖矢量 Path + 居中「JAR」字样，
+    描边用 AccentSolid，深浅色都跟随主题。
+  - PageVersionSetup 由「300px 左表单 + 右 Mod 列表」两栏改为整宽单卡：
+    标题栏（返回 / 版本设置 / 版本名·目录）→ 子页签「常规设置 / Mod 管理」→ 内容区。
+    常规设置改两列舒展表单（内存 / Java 路径 / JVM 参数 / 自动进服），
+    保存 / 修改版本 / 导出整合包 一行排开，不再被滚动条截半截。
+    Mod 管理整宽：Primary「安装 Mod…」+ 8 个轻量文字按钮工具栏、
+    路径 + 搜索一行、状态、整宽 ModList。--page mods 直接落在 Mod 子页。
+  - 保留全部 x:Name 与事件处理器，SetupTab_Click / UpdateSetupTabs 用 Tag 控制选中。
+
+三、便携化：不再默认往 C 盘写文件
+  - 根因两处：Paths.McDir 空值时直接取 %APPDATA%\.minecraft；
+    McFolders.EnsureInitialized() 首次启动还把这个路径写进 config.json 固化下来；
+    EasyTier 模块目录也硬编码在 %APPDATA%\YCL\EasyTier。
+  - Core/Paths.cs 重写：新增 PortableMcDir / SystemMcDir / ResolveDefaultMcDir()，
+    优先级 = 启动器同目录已有版本（.minecraft\versions 或根 versions 里有 .json）
+    → 启动器目录可写则在旁边新建 .minecraft → 不可写才回退系统默认。
+    CanWrite 用「写临时文件再删」实测，HasVersions 扫 versions 下的 .json。
+  - Core/McFolders.cs：DefaultPath 改指系统兜底，新增 PreferredPath；
+    用户没手动选过目录（Config.McDirUserSet=false）时按便携规则重算，
+    并把旧 C 盘目录保留在 LaunchFolders 里随时可切回；Switch() 里置 McDirUserSet=true。
+    Discover() 把便携目录排在最前。首次迁移给一次 Notify 提示。
+  - App 启动时补 Paths.EnsureMcDirs()，新建目录立刻建好 versions/libraries/assets。
+  - EasyTier 模块目录改 Paths.Data + "EasyTier\"（启动器数据目录），
+    同时兼容旧 AppData 位置：那里若已有完整 core/cli 就直接复用，不重复下载。
+    所有安装/解压都写到便携目录；设置页与联机页显示的路径也跟着变。
+  - 实测：日志「当前游戏目录」从 C:/Users/Lenovo/AppData/Roaming/.minecraft
+    变成 E:/.../bin/Debug/net48/.minecraft；联机模块目录同步搬到启动器目录下。
+
+四、联机：不再卡在「正在下载联机模块」看不到进度
+  - 报错「已取消一个任务」根因：旧实现用 Downloader.DownloadAsync + 240 秒整体硬超时，
+    progress 传 null；本机 31MB 包按 ~100KB/s 要 5 分钟，必然被砍成 TaskCanceledException，
+    异常文案直接抛给用户。而连接阶段的 socket 又不响应取消令牌，实测会一直挂住。
+  - 换专用流式下载 DownloadModuleAsync（HttpWebRequest，GET + 直接读流）：
+    Timeout 20s / ReadWriteTimeout 20s 天然实现「20 秒没数据就换源」，
+    每 64KB 上报一次字节进度；不经过通用下载器的 HEAD / 分段 / 镜像替换。
+    实测 gh-proxy 返回 200、长度 32,657,720 字节，临时文件持续增长。
+  - 镜像顺序按实测调整：gh-proxy.com → 直连 → ghfast.top → github.moeyy.xyz
+    （ghfast 实测 20 秒无响应，moeyy 直接拒连；gh-proxy 与直连 200 且 200KB/1.9s）。
+  - 卡死兜底：监视器 3 秒一轮，45 秒连不上 / 20 秒无数据即放弃本次尝试，
+    用 Task.WhenAny 不等卡住的 downloadTask 直接换源；每次尝试用独立临时文件名，
+    避免被放弃的后台任务与新任务抢写同一个 .part；启动时清理历史 .part 残留。
+  - 进度可视化：EasyTierService.DownloadProgress / DownloadBusyChanged 两个事件，
+    联机页新增进度面板（百分比 + x/31.1 MB + 实时 KB/s + 已用时间 + 自绘进度条），
+    状态文字每 10% 记一条里程碑日志；「取消下载」「手动导入模块…」「打开模块目录」
+    三个按钮常驻可点，且常驻显示模块目录路径。
+  - 手动导入：InstallFromLocalZip 用 OpenFileDialog 选 zip，解压后整目录复制
+    （含 wintun.dll），不删用户原文件。自检 --linkimport 用小测试包验证通过。
+  - 错误文案改人类可读：不再出现「已取消一个任务」，而是
+    「联机模块还没准备好：网络太慢或连接被中断（已尝试全部下载地址）」+ 手动导入指引。
+  - 自检参数新增 --linkprogress（渲染进度面板）、--linkstart（跑真实下载链路）、
+    --linkimport <zip>（验证手动导入）。
+
+[验证]
+  - dotnet build YCL.csproj：0 错误 0 警告
+  - 十页冒烟 launch/download/settings/tasks/saves/link/vselect/vsetup/help/mods：均 0 条 [E]
+  - 截图：浅色启动页/版本设置/Mod 管理/联机页、深色启动页/Mod 管理/设置页、
+    下载进度自检态（--linkprogress）、真实下载态（6% · 1.8/31.1 MB · 136 KB/s）
+  - 便携路径：日志确认游戏目录与联机模块目录都落在启动器所在目录
+  - 下载链路：GET 200 / 32,657,720 B / 临时文件持续增长 / 进度条实时刷新
+  - 手动导入：假包解压后 core/cli/wintun.dll/version.txt 全部落位
+  - 截图脚本 shot.py 顺手修了窗口匹配：标题含 YCL 的资源管理器窗口会抢走点击，
+    改为优先按进程名 ycl.exe 锁定
+
+[已知限制]
+  - EasyTier Windows 包约 31MB，本机测试网络 ~130KB/s 需数分钟；已有实时速度、
+    取消与手动导入兜底，真实宽带会快很多。
+  - 便携化后启动器目录首次是空的，原先装在 %APPDATA% 的版本需到
+    「设置 → 启动 → 游戏目录」下拉框切回（旧目录已保留在列表里）。
+
+================================================================================
+§44 用 shadcn/ui 设计系统重做 UI（WPF 移植）
+================================================================================
+[背景]
+  - 用户要求「用 https://ui.shadcn.com/ 的组件优化 UI」。
+  - shadcn/ui 不是可直接安装的组件库：它是 React + Tailwind CSS 的 .tsx 组件源码
+    （基于 Radix UI，通过 CLI 复制进项目），WPF / .NET Framework 4.8 无法引用。
+  - 因此移植它真正可复用的部分：语义主题令牌 + 组件规范，落到 XAML 资源字典与
+    ControlTemplate，业务逻辑一行不动。
+  - 官方规范 https://ui.shadcn.com/docs/theming ：neutral 基础色，
+    background/foreground/card/popover/primary/secondary/muted/accent/destructive/
+    border/input/ring/sidebar 语义对，radius 基准 0.625rem = 10px。
+
+[改动]
+  一、语义令牌（App.xaml 顶部 + UI/Theme.cs）
+    - 新增 28 个 Sh* 画刷键、4 个 CornerRadius 半径令牌（sm 6 / md 8 / lg 10 / xl 14）
+      与 ShRingThickness；浅/深两套值由 Theme.Refresh 运行时写入
+      Application.Resources，组件统一用 DynamicResource 引用，支持热换肤。
+    - 表面层固定为 shadcn neutral 灰阶（浅 #FFF/#FAFAFA/#F5F5F5/#E5E5E5/#262626，
+      深 #262626/#333/#404040/#3A3A3A/#FAFAFA），不再随主题色 hue 染色 ——
+      正是 CSS 变量模型里 background/border 与 primary 解耦的做法。
+    - primary 默认 shadcn neutral（浅 #262626 + 白字 / 深 #E5E5E5 + 深字），
+      用户选彩色主题才染色；Theme.Presets 首位新增「中性灰」，
+      Config.ThemeName 默认值同步改为「中性灰」。旧配置里「天空蓝」且从未手动
+      调过 HSL 的，ApplyFromConfig 自动升级为中性灰；用户主动选过主题
+      （Hue/Sat/Light 已写入）不受影响。
+    - 兼容层：Bg/Card/Ink/Line/Accent/Hover/Selected/… 等旧键全部指向语义色板，
+      1631 行 MainWindow.xaml 与 C# 动态控件无需逐处改。
+    - 去掉全部渐变与光晕：Backdrop/BackdropGlow/SidebarBg/GlossBrush/
+      PrimaryGradient* 改纯色或透明，FloatingButton 与皮肤弹层投影删除，
+      弹层改 1px border + radius-lg。
+    - Theme.cs 新增 ShC(key) 供需要 Color 的动态绘制代码使用。
+
+  二、组件实现（App.xaml 末尾，WPF ControlTemplate 复刻）
+    - Button 变体：PrimaryButton 改 default（纯色、radius-sm、hover 用透明度、
+      focus ring，去掉白色高光/位移/渐变）；GhostButton 改 outline；
+      新增 ScnSecondaryButton / ScnGhostButton / ScnDestructiveButton /
+      ScnLinkButton / ScnIconButton，共享 ScnButtonTemplate。
+    - Input：TextBox/PasswordBox 改 min-height 36、1px input 边框、radius-sm、
+      focus ring；占位提示沿用 Tag + DataTrigger。
+    - 新增 Badge（default/secondary/outline/destructive）、Separator、Alert、
+      Skeleton、Kbd、Switch(ToggleButton)、Progress 隐式样式、Tooltip 隐式样式、
+      CheckBox 隐式样式（替换 WPF 默认 3D 小方块，设置页 11 个开关自动生效）。
+    - CardPanel 改 1px border + radius-lg(10)；RoundedProgress/Slider/ScrollBar/
+      ComboBox/页签/侧栏选中态统一到语义键。
+
+  三、界面接入与硬编码收敛
+    - MainWindow.xaml：启动按钮白字改 ShPrimaryForeground（修深色下白字看不清）、
+      两处遮罩改 ShOverlay、崩溃/皮肤弹层改 popover + 1px 边框、两处「删除…」
+      改 ScnDestructiveButton、「停止联机」改 ScnSecondaryButton、
+      「取消下载」改 ScnGhostButton、联机进度条改 ShPrimary/ShSecondary、
+      侧栏分隔线改 ScnSeparator。
+    - 批量把 9 个 C# 文件里的硬编码灰值（#6E6E73/#1D1D1F/#F2F2F7/#C7C7CC 等）
+      换成 Theme.Brush("Sh…")；Hint 提示卡改 shadcn Alert（card 底 + 语义色边框），
+      Notify 通知色改 ShSuccess/ShWarning/ShDestructive/ShPrimary，
+      MsgBox 遮罩/列表底改 ShOverlay/ShPopover；HelpCenter、CustomHome 内嵌
+      XAML 的写死颜色改 DynamicResource 语义键，圆角统一 10。
+
+[验证]
+  - dotnet build YCL.csproj：0 错误 0 警告
+  - 十页冒烟 launch/download/settings/tasks/saves/link/vselect/vsetup/help/mods
+    全部 OK，新增日志 90 行 0 条 [E]
+  - 截图：neutral 浅色启动页/设置页、neutral 深色启动页/设置页、个性化页
+    （新 CheckBox + 16 套色块 + 滑杆）、--uicheck 消息框/通知条/focus ring
+  - 深浅两套均无白块残留、无渐变、文字对比度正常；用户原有「湖水青」配置保留，
+    呈现为 shadcn 中性表面 + 青色 primary（等价于 shadcn 自定义主题）
+  - 截图脚本改为严格按进程名 ycl.exe 锁定窗口（标题模糊匹配会抓到同名资源管理器）
+
+[说明]
+  - 想 100% 黑白灰原味：设置 → 个性化 → 主题颜色 → 「中性灰」。
+  - 若将来要真正使用 shadcn 的 React 组件源码，需把项目换成
+    WebView2/Electron + React + Tailwind 技术栈，等于重写现有 C# 业务逻辑，
+    本次未改动技术栈。
+
+================================================================================
+§45 正版登录（微软设备代码）弹窗重做 —— 可复制 + shadcn 化
+================================================================================
+[需求] 点「正版 → 登录」后弹出的代码窗口太丑（系统默认标题栏、白底灰按钮、
+       巨大黑体代码），且代码选不中、复制不了。
+[方案] 不改 OAuth 流程与任何业务逻辑，只重做等待窗口。
+
+  一、新增 UI/MsLoginDialog.xaml / .xaml.cs（独立 Window，替换原 CreateCodeWindow
+      里用 StackPanel + TextBlock 手搓的系统窗口）
+    - WindowStyle=None / AllowsTransparency=True / 透明背景 + 居中卡片：
+      1px ShBorder 边框、radius-xl(14)、极淡浮层投影；全部颜色走 Sh* 语义令牌，
+      浅深色与热换肤自动跟随；自绘标题栏可拖动。
+    - 头部：四格 Microsoft 标识（ShPrimary 底）+ 标题/副标题 + ScnIconButton 关闭 X。
+    - 步骤 1：ShMuted 网址卡（等宽字体、可点复制网址）+ ScnSecondaryButton
+      「打开浏览器」；InsideButton() 判断避免点内嵌按钮时误触发复制。
+    - 步骤 2：ItemsControl 把 UserCode 拆成逐字符方块（40x50、1px 边框、
+      Consolas 23px），整块可点复制；PrimaryButton「复制代码」，复制后 2.2s
+      显示「已复制」+ 绿色 ShSuccess 提示。
+    - 状态区：呼吸小圆点 +「正在等待浏览器授权…」+ 有效期 mm:ss 倒计时 +
+      细进度条（TimeFill.Width 按剩余比例），过期自动变 destructive 文案并禁用复制。
+    - 底部：「授权完成后此窗口会自动关闭」+ outline「取消登录」；
+      X / 取消 / Esc 统一 Cancel()（cts.Cancel() + Close()），OnClosed 停 timer。
+
+  二、复制能力（解决「不能复制」）
+    - 窗口构造时自动 Clipboard.SetText(UserCode)，提示「已自动复制，按 Ctrl+V 粘贴」；
+      剪贴板被占用时降级为「点击代码块或按钮即可复制」。
+    - 三种手动入口：点代码方块区、点「复制代码」按钮、点网址卡（复制网址）。
+    - TryCopy 统一 try/catch + Log.Warn，剪贴板异常不会中断登录。
+
+  三、接线与工具
+    - MainWindow.CreateCodeWindow 改为 new MsLoginDialog(code, cts) { Owner = this }，
+      MsLogin_Click 的 Show/Close/取消流程不变；外层 Process.Start(VerificationUri)
+      自动打开浏览器保留。
+    - 自检：App.xaml.cs 新增 --mslogin + MainWindow.ShowMsLoginPreview()，
+      用固定代码 KSLKPHU8 显示窗口，不发起任何网络请求。
+    - shot.py 新增 capture_screen(hwnd, out)：从屏幕 DC BitBlt 抓窗口矩形，
+      解决 AllowsTransparency 分层窗口用 GetWindowDC/PrintWindow 全黑的问题；
+      capture() 保留，_grab_dib / _save_png 重构复用。
+
+[验证]
+  - dotnet build：0 错误 0 警告
+  - 十页冒烟 + --mslogin 自检：11 个场景全 OK，新增 88 行日志 0 条 [E]
+  - 浅/深色截图：mslogin-light.png / mslogin-dark.png，纯平面卡片、无系统标题栏、
+    无渐变、文字对比度正常，8 位代码清晰
+  - 自动复制：启动后系统剪贴板读回 KSLKPHU8
+  - 按钮复制：先清空剪贴板 → 真实点击「复制代码」→ 按钮变「已复制」、
+    提示变绿、剪贴板重新读回 KSLKPHU8
+  - 关闭：点 X 后窗口确实消失（Esc / 取消登录同一 Cancel 路径）
+  - 测试用的 DarkMode 临时配置已还原
+
+[注意]
+  - 「不能复制」按「现在选不中、复制不了」理解，故做成可复制；
+    若本意是禁止复制，删掉自动复制与两个复制入口即可。
+
+================================================================================
+§46 应用图标 + Release 发布打包
+================================================================================
+[需求] 给程序做一个图标，启动验证，然后打包成可执行的 exe。
+
+[图标]
+  - 新增 Assets/generate_icon.py：零第三方依赖，手写 PNG / ICO（本机无网络，
+    pip 装不上 Pillow）。7 个尺寸 16/24/32/48/64/128/256 各自独立 4x 超采样
+    绘制，不做缩放，保证小尺寸清晰；ICO 用标准 32bpp DIB 条目（兼容性最好）。
+  - 设计：shadcn 中性深色圆角方底 + 白色像素方块 Y（呼应 Minecraft），
+    中心方块用品牌蓝 #1370F3 点缀。产出 Assets/YCL.ico（7 尺寸）、
+    Assets/YCL-Icon-256.png、Assets/YCL-Icon-Sizes.png（多尺寸预览）。
+  - 接入：YCL.csproj 加 <ApplicationIcon>Assets\YCL.ico</ApplicationIcon> +
+    <Resource Include="Assets\YCL.ico" />；MainWindow.xaml 与 MsLoginDialog.xaml
+    加 Icon="pack://application:,,,/Assets/YCL.ico"（任务栏 / Alt-Tab）。
+  - 验证：ExtractAssociatedIconW 从 exe 取回 HICON 非空，且 exe 里能搜到
+    我们 ico 的 DIB 头；任务栏截图显示深色 Y 图标。
+
+[发布]
+  - dotnet publish -c Release -o dist/YCL：0 错 0 警；dist/YCL/YCL.exe 与
+    bin/Release/net48/YCL.exe 的 md5 完全一致（图标确实编进去了）。
+  - dist/YCL/ 结构：YCL.exe（主程序 1.5 MB）+ YCL.exe.config +
+    Newtonsoft.Json.dll + libwebp.dll / libsharpyuv.dll +
+    Assets/（Blocks 13 张 / Skins 9 张 / NoIcon.png），共 2.7 MB；
+    程序运行时在同级 YCL/ 子目录写 config.json / Log.txt。
+  - 清理：删除 YCL.pdb；csproj 给 Assets\**\*.png 加
+    Exclude="Assets\YCL-Icon-*.png"，图标预览图不再混进发布包。
+  - 新增 pack.cmd（纯 ASCII + CRLF）：一键 publish → 清理 →
+    用 %SystemRoot%\System32\tar.exe 打 zip。
+    两个坑：直接写 tar 会命中 Git Bash 的 GNU tar，生成的是 tar 而不是 zip；
+    cmd 文件含中文 UTF-8 会在 GBK 代码页下被拆成乱码命令。
+  - 产物：dist/YCL/YCL.exe（直接双击运行）、
+    dist/YCL-0.1.0-Windows.zip（826 KB，顶层 YCL/ 目录，28 个文件）。
+
+[验证]
+  - Debug / Release 编译均 0 错 0 警
+  - 从 bin/Release 与 dist/YCL 分别启动：窗口正常、新增日志 0 条 [E]、
+    数据目录自动创建；主窗口与任务栏截图正常
+  - pack.cmd 从空 dist 目录跑通，[1/3][2/3][3/3] 全绿、无 stderr 错误；
+    zip 内 YCL/YCL.exe 与磁盘 md5 一致
+
+[说明]
+  - .NET Framework 4.8 的 WPF 程序不能天然做成「单个 exe」：托管 DLL、
+    原生 WebP DLL、Assets 图片都是运行时依赖，exe 必须与它们同目录。
+    目标机器需有 .NET Framework 4.8（Win10 1903+ / Win11 自带）。
+    若确需真单文件，需要把依赖嵌入 exe 并改运行时加载逻辑
+    （AssemblyResolve + 运行时释放原生 DLL + 图片改资源读取），属于另一轮改动。

@@ -2,5 +2,10 @@ bin/
 obj/
 .vs/
 *.user
+*.wpftmp.csproj
 YCL/config.json
-
+dist/
+.workbuddy/
+*.bak
+docs/_paths.bak
+release/

@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using YCL.Core;
@@ -17,7 +18,36 @@ namespace YCL.Minecraft
     {
         /// <summary>游戏进程退出时触发（版本, 退出码）。</summary>
         public static event Action<McVersion, int> GameExited;
-        public static Process Launch(McVersion version, Account account, JavaInfo java)
+
+        private static int _runningGames;
+        /// <summary>是否有游戏正在运行；重命名/删除版本前必须检查（对应 McInstanceLock）。</summary>
+        public static bool AnyGameRunning => Volatile.Read(ref _runningGames) > 0;
+
+        private static readonly List<Process> Running = new List<Process>();
+
+        /// <summary>结束所有由启动器拉起的游戏进程（文档 §9.1 / §9.5 Kill）。</summary>
+        public static int KillAll()
+        {
+            var killed = 0;
+            List<Process> snapshot;
+            lock (Running) snapshot = Running.Where(p => { try { return !p.HasExited; } catch { return false; } }).ToList();
+            foreach (var proc in snapshot)
+            {
+                try
+                {
+                    proc.Kill();
+                    killed++;
+                    Log.Info("已强制结束游戏进程 PID=" + proc.Id);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"结束进程 {proc.Id} 失败：{ex.Message}");
+                }
+            }
+            return killed;
+        }
+
+        public static Process Launch(McVersion version, Account account, JavaInfo java, LaunchOptions options = null)
         {
             if (java == null) throw new Exception("没有找到可用的 Java，请先在设置里指定 java.exe。");
             Paths.EnsureMcDirs();
@@ -26,18 +56,26 @@ namespace YCL.Minecraft
             ExtractNatives(version, nativesDir);
 
             var classPath = new List<string>();
+            var missingLibs = new List<string>();
             foreach (var lib in version.Libraries)
             {
+                if (string.IsNullOrEmpty(lib.Path)) continue;
                 var p = Paths.Libraries + lib.Path.Replace('/', '\\');
                 if (File.Exists(p)) classPath.Add(p);
+                else missingLibs.Add(lib.Name ?? p);
             }
             if (File.Exists(version.JarPath)) classPath.Add(version.JarPath);
-            if (classPath.Count == 0) throw new Exception("这个版本缺少库文件或 jar，可能没有安装完整。");
+            if (missingLibs.Count > 0)
+                throw new Exception($"缺少 {missingLibs.Count} 个依赖库：" +
+                    string.Join("、", missingLibs.Take(3)) + (missingLibs.Count > 3 ? " 等" : "") +
+                    "。请在版本页点「检查并补全」后重试。");
+            if (!File.Exists(version.JarPath))
+                throw new Exception("客户端 jar 缺失，请在版本页点「检查并补全」后重试。");
 
-            // 版本隔离：0 自动（有 mods 即隔离），1 关闭，2 强制开启
-            var isolate = Config.Current.IsolateMode == 2
-                          || (Config.Current.IsolateMode == 0 && Directory.Exists(System.IO.Path.Combine(version.Folder, "mods")));
-            var gameDir = isolate ? version.Folder.TrimEnd('\\') : Paths.McDir.TrimEnd('\\');
+            var gameDir = GameDirectory(version);
+
+            // §8.8 预启动环境：语言/全屏、launcher_profiles、离线皮肤包、独立显卡
+            Prelaunch.Prepare(version, account, gameDir, java);
 
             var placeholders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -45,7 +83,7 @@ namespace YCL.Minecraft
                 ["auth_uuid"] = account.Uuid,
                 ["auth_access_token"] = account.AccessToken,
                 ["auth_session"] = "token:" + account.AccessToken + ":" + account.Uuid,
-                ["user_type"] = account.IsMs ? "msa" : "legacy",
+                ["user_type"] = account != null && (account.IsMs || account.IsExternal) ? "msa" : "legacy",
                 ["version_name"] = version.Id,
                 ["version_type"] = version.Type,
                 ["game_directory"] = gameDir,
@@ -88,6 +126,10 @@ namespace YCL.Minecraft
                 "-Dlog4j2.formatMsgNoLookups=true",
                 "-XX:-OmitStackTraceInFastThrow"
             };
+
+            // §8.4 外置登录 agent 必须先于 -cp / mainClass
+            if (account != null && account.IsExternal)
+                AuthlibService.AppendJvmArgs(result, account);
 
             // GC 策略（参考 PCL 的调优参数）
             var javaMajor = java.Major > 0 ? java.Major : 8;
@@ -142,7 +184,11 @@ namespace YCL.Minecraft
                 gameArgs.Add("--fullscreen");
 
             // 自动进入服务器（1.20+ 用 quickPlayMultiplayer，旧版用 --server/--port）
-            if (Config.Current.InstanceServer.TryGetValue(version.Id, out var server) && !string.IsNullOrWhiteSpace(server))
+            var server = options?.ServerIp;
+            if (string.IsNullOrWhiteSpace(server) &&
+                Config.Current.InstanceServer.TryGetValue(version.Id, out var configuredServer))
+                server = configuredServer;
+            if (!string.IsNullOrWhiteSpace(server))
             {
                 var address = server.Trim();
                 var ip = address;
@@ -159,12 +205,22 @@ namespace YCL.Minecraft
                     gameArgs.AddRange(new[] { "--server", ip, "--port", port });
             }
 
+            if (!string.IsNullOrWhiteSpace(options?.ExtraGameArgs))
+                gameArgs.AddRange(SplitArgs(options.ExtraGameArgs).Select(a => Replace(a, placeholders)));
+            if (options?.Demo == true) gameArgs.Add("--demo");
+
             // 清掉未展开的占位符（例如离线账号的 clientid/xuid），避免把 ${...} 传给游戏
             static string Clean(string arg) => Regex.Replace(arg ?? "", @"\$\{[^}]+\}", "");
             gameArgs = gameArgs.Select(Clean).ToList();
 
             result.Add(string.IsNullOrEmpty(version.MainClass) ? "net.minecraft.client.main.Main" : version.MainClass);
             result.AddRange(gameArgs);
+
+            if (!string.IsNullOrWhiteSpace(options?.SaveBatch))
+            {
+                WriteLaunchBatch(version, java.Path, gameDir, result, options.SaveBatch);
+                return null;
+            }
 
             var psi = new ProcessStartInfo(java.Path)
             {
@@ -176,16 +232,43 @@ namespace YCL.Minecraft
                 StandardErrorEncoding = Encoding.UTF8,
                 WorkingDirectory = gameDir
             };
+
+            // §8.10 环境变量：java 目录进 PATH，APPDATA 指向选中的 .minecraft 所在目录
+            try
+            {
+                var javaDir = Path.GetDirectoryName(java.Path);
+                if (!string.IsNullOrEmpty(javaDir))
+                    psi.EnvironmentVariables["PATH"] = javaDir + ";" + (psi.EnvironmentVariables["PATH"] ?? "");
+                var mc = Paths.McDir.TrimEnd('\\');
+                var parent = Path.GetDirectoryName(mc);
+                var systemAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                if (!string.IsNullOrEmpty(parent) &&
+                    !string.Equals(parent, systemAppData, StringComparison.OrdinalIgnoreCase))
+                    psi.EnvironmentVariables["APPDATA"] = parent;
+            }
+            catch (Exception ex) { Log.Warn("设置游戏环境变量失败：" + ex.Message); }
+
             foreach (var arg in result) psi.Arguments += Quote(arg) + " ";
 
-            Log.Info("启动命令：" + java.Path + " " + psi.Arguments);
+            // 日志中不能出现 AccessToken / auth_session（文档 §8.11）
+            var safeArgs = string.Join(" ", result.Select(a => Sanitize(a, account)));
+            Log.Info("启动命令：" + java.Path + " " + safeArgs);
             var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
             proc.OutputDataReceived += (s, e) => { if (e.Data != null) Log.Info("[MC] " + e.Data); };
             proc.ErrorDataReceived += (s, e) => { if (e.Data != null) Log.Warn("[MC] " + e.Data); };
             proc.Start();
+            try
+            {
+                if (Config.Current.ProcessPriority == 1) proc.PriorityClass = ProcessPriorityClass.AboveNormal;
+                else if (Config.Current.ProcessPriority == 2) proc.PriorityClass = ProcessPriorityClass.BelowNormal;
+            }
+            catch (Exception ex) { Log.Warn("设置游戏进程优先级失败：" + ex.Message); }
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
-            Log.Info("游戏进程已启动，PID=" + proc.Id);
+            Log.Info("游戏进程已启动，PID=" + proc.Id + "，进程名=" + proc.ProcessName);
+            Interlocked.Increment(ref _runningGames);
+            lock (Running) Running.RemoveAll(p => { try { return p.HasExited; } catch { return true; } });
+            lock (Running) Running.Add(proc);
             proc.Exited += (s, e) =>
             {
                 try
@@ -198,8 +281,56 @@ namespace YCL.Minecraft
                 {
                     Log.Warn("读取游戏退出码失败：" + ex.Message);
                 }
+                finally
+                {
+                    lock (Running) Running.Remove(proc);
+                    Interlocked.Decrement(ref _runningGames);
+                }
             };
             return proc;
+        }
+
+        /// <summary>版本隔离：0 自动（有 mods 即隔离），1 关闭，2 强制开启。</summary>
+        public static string GameDirectory(McVersion version)
+        {
+            var isolate = Config.Current.IsolateMode == 2
+                          || (Config.Current.IsolateMode == 0 && Directory.Exists(System.IO.Path.Combine(version.Folder, "mods")));
+            return isolate ? version.Folder.TrimEnd('\\') : Paths.McDir.TrimEnd('\\');
+        }
+
+        private static string Sanitize(string arg, Account account)
+        {
+            var text = arg ?? "";
+            var token = account?.AccessToken;
+            if (!string.IsNullOrEmpty(token) && token.Length > 8)
+                text = text.Replace(token, "<token>");
+            return text;
+        }
+
+        /// <summary>导出 YCL\LatestLaunch.bat（文档 §8.9）。</summary>
+        private static void WriteLaunchBatch(McVersion version, string javaPath, string gameDir,
+            List<string> result, string saveBatch)
+        {
+            var target = saveBatch.Trim();
+            if (!Path.IsPathRooted(target)) target = Path.Combine(Core.Paths.Data, target);
+            if (Directory.Exists(target) || !target.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
+                target = Path.Combine(target, "LatestLaunch.bat");
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+
+            var command = "\"" + javaPath + "\" " + string.Join(" ", result.Select(Quote));
+            var lines = new[]
+            {
+                "@echo off",
+                "chcp 65001 >nul",
+                "title YCL - " + version.Id,
+                "cd /d \"" + gameDir + "\"",
+                command.Replace("%", "%%"),
+                "echo.",
+                "echo 游戏已退出，按任意键关闭窗口。",
+                "pause >nul"
+            };
+            File.WriteAllLines(target, lines, new UTF8Encoding(false));
+            Log.Info("启动脚本已导出：" + target);
         }
 
         /// <summary>1.20 及以上支持 quickPlayMultiplayer。</summary>
@@ -283,11 +414,31 @@ namespace YCL.Minecraft
                 yield return part;
         }
 
+        /// <summary>按 Windows CRT 规则转义参数（结尾反斜杠必须加倍，否则引号会被吞掉）。</summary>
         private static string Quote(string arg)
         {
             if (string.IsNullOrEmpty(arg)) return "\"\"";
-            if (arg.IndexOf(' ') < 0 && arg.IndexOf('"') < 0) return arg;
-            return "\"" + arg.Replace("\"", "\\\"") + "\"";
+            if (arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return arg;
+
+            var sb = new StringBuilder("\"");
+            var backslashes = 0;
+            foreach (var c in arg)
+            {
+                if (c == '\\') { backslashes++; continue; }
+                if (c == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                }
+                else
+                {
+                    if (backslashes > 0) sb.Append('\\', backslashes);
+                    sb.Append(c);
+                }
+                backslashes = 0;
+            }
+            if (backslashes > 0) sb.Append('\\', backslashes * 2);
+            return sb.Append('"').ToString();
         }
     }
 }

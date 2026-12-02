@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Windows.Media.Imaging;
+using YCL.Core;
 using YCL.Minecraft;
 
 namespace YCL.UI
@@ -17,6 +18,25 @@ namespace YCL.UI
         public BitmapImage Icon { get; set; }
         public McVersion Version { get; set; }
 
+        /// <summary>是否收藏（收藏的版本在标题前加 ★）。</summary>
+        public bool IsFavorite { get; set; }
+
+        /// <summary>列表显示的标题：收藏版本带星标。</summary>
+        public string Title => (IsFavorite ? "★ " : "") + Id;
+
+        /// <summary>类型的中文显示（release → 正式版），避免列表里出现英文枚举。</summary>
+        public string TypeText
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(Type)) return "";
+                if (string.Equals(Type, "release", StringComparison.OrdinalIgnoreCase)) return "正式版";
+                if (string.Equals(Type, "snapshot", StringComparison.OrdinalIgnoreCase)) return "快照";
+                if (Type.StartsWith("old", StringComparison.OrdinalIgnoreCase)) return "旧版本";
+                return Type;
+            }
+        }
+
         public static VersionItem FromVersion(McVersion v, bool installed)
         {
             var loader = LoaderOf(v.Id);
@@ -28,6 +48,7 @@ namespace YCL.UI
                 Type = string.IsNullOrEmpty(v.Type) ? "release" : v.Type,
                 Badge = badge,
                 Version = v,
+                IsFavorite = Config.Current.FavoriteVersions != null && Config.Current.FavoriteVersions.Contains(v.Id),
                 Icon = ResolveIcon(v.Id, loader, v.Type)
             };
         }
@@ -62,10 +83,10 @@ namespace YCL.UI
             if (!string.IsNullOrEmpty(extracted)) return LoadFile(extracted);
             if (!string.IsNullOrEmpty(loader))
             {
-                var loaderFile = Assets("Blocks\\" + LoaderBlockFile(loader));
-                if (loaderFile != null) return LoadFile(loaderFile);
+                var loaderIcon = Core.Assets.Load("Blocks\\" + LoaderBlockFile(loader));
+                if (loaderIcon != null) return loaderIcon;
             }
-            return LoadFile(Assets("Blocks\\" + TypeBlockFile(type)));
+            return Core.Assets.Load("Blocks\\" + TypeBlockFile(type));
         }
 
         private static string LoaderBlockFile(string loader)
@@ -86,12 +107,6 @@ namespace YCL.UI
             if (string.Equals(type, "snapshot", StringComparison.OrdinalIgnoreCase)) return "CommandBlock.png";
             if (type != null && type.StartsWith("old", StringComparison.OrdinalIgnoreCase)) return "CobbleStone.png";
             return "Grass.png";
-        }
-
-        private static string Assets(string relative)
-        {
-            var path = Path.Combine(Core.Paths.Base, "Assets", relative);
-            return File.Exists(path) ? path : null;
         }
 
         private static BitmapImage LoadFile(string path)

@@ -61,26 +61,85 @@ namespace YCL.Core
             }
         }
 
-        /// <summary>把远程图片缓存到本地，返回本地路径（失败返回 null）。</summary>
-        public static string GetImageFile(string url)
+        /// <summary>删掉一条文本缓存（内存 + 磁盘），用于换皮肤后强制重新查询。</summary>
+        public static void Remove(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            lock (Lock) Memory.Remove(key);
+            try
+            {
+                var file = KeyToFile(key);
+                if (File.Exists(file)) File.Delete(file);
+            }
+            catch { }
+        }
+
+        /// <summary>删掉一张图片的缓存文件（换皮肤后旧图不该再命中）。</summary>
+        public static void RemoveImage(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return;
+            try
+            {
+                var file = Dir + "img\\" + Path.GetFileName(KeyToFile(url)) + ".png";
+                if (File.Exists(file)) File.Delete(file);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 把远程图片缓存到本地，返回本地路径（失败时返回已有的过期文件，没有则 null）。
+        /// 默认 7 天有效（文档 §4.8），过期后重新下载；写入用临时文件再改名，避免半个文件。
+        /// 注意：文件名固定 .png，实际格式可能是 WebP 等，读取时请用 MyBitmap 按内容嗅探。
+        /// </summary>
+        public static string GetImageFile(string url, TimeSpan? ttl = null)
         {
             if (string.IsNullOrEmpty(url)) return null;
+            var file = "";
             try
             {
                 var dir = Dir + "img\\";
                 Directory.CreateDirectory(dir);
-                var file = dir + KeyToFile(url).Replace(Dir, "").Replace("\\", "") + ".png";
-                if (File.Exists(file) && new FileInfo(file).Length > 0) return file;
-                using (var client = new System.Net.WebClient())
+                file = dir + Path.GetFileName(KeyToFile(url)) + ".png";
+                var life = ttl ?? TimeSpan.FromDays(7);
+
+                if (File.Exists(file) && new FileInfo(file).Length > 0)
                 {
-                    client.Headers.Add("User-Agent", "YCL/0.1");
-                    client.DownloadFile(url, file);
+                    if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < life) return file;
                 }
-                return File.Exists(file) ? file : null;
+
+                var temp = file + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+                try
+                {
+                    using (var client = new System.Net.WebClient())
+                    {
+                        client.Headers.Add("User-Agent", "YCL/0.1");
+                        client.DownloadFile(url, temp);
+                    }
+                    if (File.Exists(temp) && new FileInfo(temp).Length > 0)
+                    {
+                        if (File.Exists(file)) File.Delete(file);
+                        File.Move(temp, file);
+                        return file;
+                    }
+                }
+                finally
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                }
+
+                return File.Exists(file) && new FileInfo(file).Length > 0 ? file : null;
             }
-            catch
+            catch (Exception ex)
             {
-                return null;
+                Log.Warn("下载图片缓存失败：" + url + " → " + ex.Message);
+                try
+                {
+                    return !string.IsNullOrEmpty(file) && File.Exists(file) && new FileInfo(file).Length > 0 ? file : null;
+                }
+                catch
+                {
+                    return null;
+                }
             }
         }
     }

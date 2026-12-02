@@ -142,26 +142,35 @@ namespace YCL.Minecraft
             if (lower.Contains("fabric-loader-"))
             {
                 var tail = lower.Substring(lower.IndexOf("fabric-loader-", StringComparison.Ordinal) + "fabric-loader-".Length);
-                var parts = tail.Split('-');
-                dependencies["fabric-loader"] = parts.Length > 0 ? parts[0] : "";
+                dependencies["fabric-loader"] = tail.Split('-')[0];
             }
-            else if (lower.Contains("neoforge"))
+            else if (lower.Contains("neoforge-"))
             {
                 var index = lower.IndexOf("neoforge-", StringComparison.Ordinal);
-                dependencies["neoforge"] = index >= 0 ? id.Substring(index + "neoforge-".Length) : "";
+                // 版本名形如 1.20.1-neoforge-47.1.0，只取加载器版本部分
+                dependencies["neoforge"] = index >= 0 ? id.Substring(index + "neoforge-".Length).Split('-').Last() : "";
             }
-            else if (lower.Contains("forge"))
+            else if (lower.Contains("forge-"))
             {
                 var index = lower.IndexOf("forge-", StringComparison.Ordinal);
-                dependencies["forge"] = index >= 0 ? id.Substring(index + "forge-".Length) : "";
+                // 版本名形如 1.20.1-forge-47.2.0，不能把 Minecraft 版本也带进去
+                dependencies["forge"] = index >= 0 ? id.Substring(index + "forge-".Length).Split('-').Last() : "";
             }
             else if (lower.Contains("quilt"))
             {
                 dependencies["quilt-loader"] = "";
             }
 
-            dependencies["minecraft"] = version.Id;
+            dependencies["minecraft"] = BaseMinecraftVersion(version);
             return dependencies;
+        }
+
+        /// <summary>取原版 Minecraft 版本号：优先 inheritsFrom，否则从版本名开头解析。</summary>
+        private static string BaseMinecraftVersion(McVersion version)
+        {
+            if (!string.IsNullOrWhiteSpace(version.InheritsFrom)) return version.InheritsFrom;
+            var match = System.Text.RegularExpressions.Regex.Match(version.Id ?? "", @"\b\d+\.\d+(?:\.\d+)?\b");
+            return match.Success ? match.Value : version.Id;
         }
 
         private static string GameDir(McVersion version)

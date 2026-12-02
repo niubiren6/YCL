@@ -17,6 +17,58 @@ namespace YCL.Minecraft
         public const string Fabric = "fabric";
         public const string Forge = "forge";
         public const string OptiFine = "optifine";
+        public const string Quilt = "quilt";
+        public const string NeoForge = "neoforge";
+
+        // ---------- Quilt（meta API，与 Fabric 同构） ----------
+
+        public static async Task<List<string>> GetQuiltLoadersAsync(string mcVersion, CancellationToken ct = default)
+        {
+            var text = await Downloader.GetStringAsync($"https://meta.quiltmc.org/v3/versions/loader/{mcVersion}", ct).ConfigureAwait(false);
+            var arr = JArray.Parse(text);
+            return arr.Select(v => (string)v["version"] ?? (string)v["loader"]?["version"])
+                      .Where(v => !string.IsNullOrEmpty(v))
+                      .Distinct()
+                      .ToList();
+        }
+
+        public static Task<string> InstallQuiltAsync(string mcVersion, string loaderVersion,
+            IProgress<InstallProgress> progress = null, CancellationToken ct = default)
+            => InstallProfileAsync(
+                $"https://meta.quiltmc.org/v3/versions/loader/{mcVersion}/{loaderVersion}/profile/json",
+                "Quilt", "https://maven.quiltmc.org/repository/release/", progress, ct);
+
+        /// <summary>下载「加载器 profile json → 逐库下载」这类同构安装流程（Fabric / Quilt 共用）。</summary>
+        private static async Task<string> InstallProfileAsync(string profileUrl, string label, string defaultMaven,
+            IProgress<InstallProgress> progress, CancellationToken ct)
+        {
+            progress?.Report(new InstallProgress { Stage = $"获取 {label} 配置", Percent = 0 });
+            var text = await Downloader.GetStringAsync(profileUrl, ct).ConfigureAwait(false);
+            var json = JObject.Parse(text);
+            var id = (string)json["id"];
+            if (string.IsNullOrEmpty(id)) throw new Exception($"{label} 返回的配置缺少版本 ID。");
+
+            var dir = Paths.Versions + id + "\\";
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(dir + id + ".json", json.ToString());
+
+            var files = new List<(string, string, string, long)>();
+            foreach (var lib in (json["libraries"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                var name = (string)lib["name"];
+                var path = McVersion.MavenToPath(name);
+                if (string.IsNullOrEmpty(path)) continue;
+                var baseUrl = ((string)lib["url"] ?? defaultMaven).TrimEnd('/');
+                files.Add((baseUrl + "/" + path, Paths.Libraries + path.Replace('/', '\\'), null, -1));
+            }
+            progress?.Report(new InstallProgress { Stage = $"下载 {label} 依赖", Percent = 0.2, Detail = $"{files.Count} 个文件" });
+            await Downloader.DownloadManyAsync(files, 8,
+                new Progress<double>(p => progress?.Report(new InstallProgress { Stage = $"下载 {label} 依赖", Percent = 0.2 + p * 0.8 })), ct)
+                .ConfigureAwait(false);
+            progress?.Report(new InstallProgress { Stage = "安装完成", Percent = 1, Detail = id });
+            Log.Info($"{label} 安装完成：{id}");
+            return id;
+        }
 
         // ---------- Fabric ----------
 
@@ -114,6 +166,74 @@ namespace YCL.Minecraft
 
             progress?.Report(new InstallProgress { Stage = "安装完成", Percent = 1, Detail = newId });
             Log.Info("Forge 安装完成：" + newId);
+            return newId;
+        }
+
+        // ---------- NeoForge ----------
+
+        /// <summary>
+        /// NeoForge 版本列表。1.20.1 线在 net/neoforged/forge，1.20.2 起在 net/neoforged/neoforge，
+        /// 版本号前缀与 MC 版本对应（1.20.4 → 20.4.x，1.21 → 21.0.x）。
+        /// </summary>
+        public static async Task<List<string>> GetNeoForgeVersionsAsync(string mcVersion, CancellationToken ct = default)
+        {
+            var parts = (mcVersion ?? "").Split('.');
+            if (parts.Length < 2) return new List<string>();
+
+            string xml;
+            string prefix;
+            if (mcVersion == "1.20.1")
+            {
+                xml = await Downloader.GetStringAsync("https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml", ct).ConfigureAwait(false);
+                prefix = "47.";
+            }
+            else
+            {
+                xml = await Downloader.GetStringAsync("https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml", ct).ConfigureAwait(false);
+                prefix = parts[1] + "." + (parts.Length > 2 ? parts[2] : "0") + ".";
+            }
+
+            return Regex.Matches(xml, @"<version>([^<]+)</version>")
+                        .Cast<Match>()
+                        .Select(m => m.Groups[1].Value)
+                        .Where(v => v.StartsWith(prefix, StringComparison.Ordinal) && !v.Contains("-beta"))
+                        .Distinct()
+                        .Reverse()
+                        .ToList();
+        }
+
+        /// <summary>
+        /// NeoForge 安装。1.20.1 线（47.x）的产物在 net/neoforged/forge 下，
+        /// 1.20.2 起改到 net/neoforged/neoforge；两者安装器用法一致。
+        /// </summary>
+        public static async Task<string> InstallNeoForgeAsync(string mcVersion, string neoVersion, JavaInfo java,
+            IProgress<InstallProgress> progress = null, CancellationToken ct = default)
+        {
+            if (java == null || java.Major < 8) throw new Exception("安装 NeoForge 需要 Java 8 或更高版本。");
+            var artifact = neoVersion.StartsWith("47.", StringComparison.Ordinal) ? "forge" : "neoforge";
+            var url = $"https://maven.neoforged.net/releases/net/neoforged/{artifact}/{neoVersion}/{artifact}-{neoVersion}-installer.jar";
+            var tempDir = Paths.Data + "temp\\";
+            Directory.CreateDirectory(tempDir);
+            var jar = tempDir + $"neoforge-{neoVersion}-installer.jar";
+
+            progress?.Report(new InstallProgress { Stage = "下载 NeoForge 安装器", Percent = 0.02 });
+            await Downloader.DownloadAsync(url, jar, null, -1,
+                new Progress<double>(p => progress?.Report(new InstallProgress { Stage = "下载 NeoForge 安装器", Percent = 0.02 + p * 0.18 })), ct)
+                .ConfigureAwait(false);
+
+            progress?.Report(new InstallProgress { Stage = "运行 NeoForge 安装器", Percent = 0.2 });
+            var before = InstalledIds();
+            await RunInstallerAsync(java.Path, jar, $"--installClient \"{Paths.McDir.TrimEnd('\\')}\"",
+                10 * 60 * 1000, ct).ConfigureAwait(false);
+
+            var created = InstalledIds().Except(before, StringComparer.OrdinalIgnoreCase).ToList();
+            var newId = created.FirstOrDefault(id => id.IndexOf("neoforge", StringComparison.OrdinalIgnoreCase) >= 0)
+                        ?? created.FirstOrDefault(id => id.IndexOf("forge", StringComparison.OrdinalIgnoreCase) >= 0);
+            if (newId == null)
+                throw new Exception("NeoForge 安装器运行结束，但没有找到新的版本目录。\n请查看日志了解安装器输出。");
+
+            progress?.Report(new InstallProgress { Stage = "安装完成", Percent = 1, Detail = newId });
+            Log.Info("NeoForge 安装完成：" + newId);
             return newId;
         }
 

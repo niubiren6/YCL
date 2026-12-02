@@ -11,21 +11,35 @@
     <AssemblyTitle>YCL</AssemblyTitle>
     <Version>0.1.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\YCL.ico</ApplicationIcon>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
   </PropertyGroup>
 
   <ItemGroup>
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="Microsoft.VisualBasic" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="Fody" Version="6.8.1" PrivateAssets="All" />
+    <PackageReference Include="Costura.Fody" Version="5.7.0" PrivateAssets="All" />
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="Assets\**\*.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 应用图标同时作为 WPF Resource，供窗口 Icon / Alt-Tab / 任务栏使用 -->
+    <Resource Include="Assets\YCL.ico" />
+    <None Include="Assets\**\*.png" Exclude="Assets\YCL-Icon-*.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- WebP 原生库嵌入 exe，运行时由 Costura 释放到临时目录 -->
+    <EmbeddedResource Include="Assets\Blocks\*.png" LogicalName="YCL.Assets.Blocks.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\Skins\*.png" LogicalName="YCL.Assets.Skins.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\NoIcon.png" LogicalName="YCL.Assets.NoIcon.png" />
+    <EmbeddedResource Include="Assets\native\libwebp.dll" LogicalName="costura64.libwebp.dll" />
+    <EmbeddedResource Include="Assets\native\libsharpyuv.dll" LogicalName="costura64.libsharpyuv.dll" />
   </ItemGroup>
 
 </Project>

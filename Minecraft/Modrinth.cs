@@ -27,11 +27,21 @@ namespace YCL.Minecraft
             {
                 _iconUrl = value;
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconUrl)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Icon)));
             }
         }
+        /// <summary>列表行绑定的图标字段（Logo="{Binding Icon}"）。</summary>
+        public string Icon => _iconUrl;
         public string Author { get; set; }
         public long Downloads { get; set; }
         public string ProjectType { get; set; }
+        /// <summary>来源平台：modrinth / curseforge。</summary>
+        public string Platform { get; set; } = "modrinth";
+        /// <summary>CurseForge 搜索结果里附带的主文件版本信息，供筛选与展示。</summary>
+        public List<string> GameVersions { get; set; } = new List<string>();
+        public List<string> Loaders { get; set; } = new List<string>();
+        /// <summary>平台徽标文本，绑定在列表行上。</summary>
+        public string PlatformLabel => Platform == "curseforge" ? "CurseForge" : "Modrinth";
     }
 
     public class ModUpdate
@@ -68,7 +78,66 @@ namespace YCL.Minecraft
         /// <summary>release / beta / alpha</summary>
         public string VersionType { get; set; }
         public List<ResourceDependency> Dependencies { get; set; } = new List<ResourceDependency>();
-        public string Display => $"{VersionNumber}  ({string.Join("/", GameVersions.Take(3))}{(GameVersions.Count > 3 ? "…" : "")}{(Loaders.Count > 0 ? " · " + string.Join("/", Loaders.Where(l => l != "minecraft")) : "")}{(string.IsNullOrEmpty(VersionType) || VersionType == "release" ? "" : " · " + VersionType)})";
+        /// <summary>来源平台：modrinth / curseforge。</summary>
+        public string Platform { get; set; } = "modrinth";
+        /// <summary>CurseForge 文件所属 mod 的数字 ID，用于按 ID 取依赖版本。</summary>
+        public string ProjectId { get; set; }
+        public string Display => $"{VersionNumber}  ({string.Join("/", GameVersions.Take(3))}{(GameVersions.Count > 3 ? "…" : "")}{(Loaders.Count > 0 ? " · " + string.Join("/", Loaders.Where(l => l != "minecraft")) : "")}{(string.IsNullOrEmpty(VersionType) || VersionType == "release" ? "" : " · " + VersionType)}){(Platform == "curseforge" ? " · CF" : "")}";
+
+        private static readonly string[] LoaderNames = { "forge", "fabric", "neoforge", "quilt", "liteloader", "rift" };
+
+        /// <summary>该文件所属加载器（用于详情页分组）。</summary>
+        public string LoaderLabel
+        {
+            get
+            {
+                var loader = Loaders?.FirstOrDefault(l => !string.Equals(l, "minecraft", StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrEmpty(loader)) return loader.ToLowerInvariant();
+                var fromVersions = GameVersions?.FirstOrDefault(g =>
+                    LoaderNames.Contains((g ?? "").ToLowerInvariant()));
+                return string.IsNullOrEmpty(fromVersions) ? "通用" : fromVersions.ToLowerInvariant();
+            }
+        }
+
+        /// <summary>该文件适配的游戏版本（取第一个像版本号的条目）。</summary>
+        public string GameLabel
+        {
+            get
+            {
+                var gv = GameVersions?.FirstOrDefault(g => !string.IsNullOrEmpty(g) && char.IsDigit(g[0]));
+                return string.IsNullOrEmpty(gv) ? "未标注版本" : gv;
+            }
+        }
+
+        /// <summary>详情页分组标题：「1.20.1 · forge」。</summary>
+        public string GroupKey => GameLabel + " · " + LoaderLabel;
+
+        /// <summary>详情页第二行：日期 · 大小 · 平台。</summary>
+        public string MetaText
+        {
+            get
+            {
+                var parts = new List<string>();
+                if (Published > DateTime.MinValue) parts.Add(Published.ToLocalTime().ToString("yyyy-MM-dd"));
+                parts.Add(Size > 0 ? FormatSize(Size) : "大小未知");
+                if (Platform == "curseforge") parts.Add("CurseForge");
+                return string.Join(" · ", parts);
+            }
+        }
+
+        /// <summary>非正式版才显示角标（release 不显示）。</summary>
+        public string TypeBadge =>
+            string.Equals(VersionType, "beta", StringComparison.OrdinalIgnoreCase) ? "Beta"
+            : string.Equals(VersionType, "alpha", StringComparison.OrdinalIgnoreCase) ? "Alpha"
+            : "";
+
+        public static string FormatSize(long bytes)
+        {
+            if (bytes < 1024) return bytes + " B";
+            if (bytes < 1024 * 1024) return (bytes / 1024.0).ToString("0.0") + " KB";
+            return (bytes / 1024.0 / 1024.0).ToString("0.0") + " MB";
+        }
+
     }
 
     /// <summary>Modrinth 开放 API：搜索项目、取版本、下载文件。</summary>
@@ -80,6 +149,7 @@ namespace YCL.Minecraft
         {
             ["mod"] = "Mod",
             ["modpack"] = "整合包",
+            ["datapack"] = "数据包",
             ["resourcepack"] = "资源包",
             ["shader"] = "光影包"
         };
@@ -125,6 +195,35 @@ namespace YCL.Minecraft
             }
             Log.Info($"Modrinth 搜索「{query}」({projectType})：{list.Count} 个结果，耗时 {sw.ElapsedMilliseconds} ms");
             return list;
+        }
+
+        /// <summary>按项目 ID 或 slug 读取单个项目（依赖名称展示用）。</summary>
+        public static async Task<ResourceProject> GetProjectAsync(string idOrSlug, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(idOrSlug)) return null;
+            var cacheKey = $"project|{idOrSlug}";
+            var cached = Cache.GetText(cacheKey, TimeSpan.FromMinutes(30));
+            JObject json;
+            if (cached != null) json = JObject.Parse(cached);
+            else
+            {
+                json = await Downloader.GetJsonAsync($"{Base}/project/{Uri.EscapeDataString(idOrSlug.Trim())}", ct)
+                    .ConfigureAwait(false);
+                Cache.PutText(cacheKey, json.ToString());
+            }
+            var type = (string)json["project_type"];
+            if (type == "modpack" || type == "resourcepack" || type == "shader" || type == "datapack") { }
+            return new ResourceProject
+            {
+                Id = (string)json["id"],
+                Slug = (string)json["slug"],
+                Title = (string)json["title"],
+                Description = (string)json["description"],
+                IconUrl = (string)json["icon_url"],
+                Downloads = (long?)json["downloads"] ?? 0,
+                ProjectType = string.IsNullOrEmpty(type) ? "mod" : type,
+                Platform = "modrinth"
+            };
         }
 
         public static async Task<List<ResourceVersion>> GetVersionsAsync(string projectId, string gameVersion = null,

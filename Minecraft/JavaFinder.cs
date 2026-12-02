@@ -115,8 +115,15 @@ namespace YCL.Minecraft
                 using (var p = Process.Start(psi))
                 {
                     if (p == null) return null;
-                    var text = p.StandardError.ReadToEnd() + p.StandardOutput.ReadToEnd();
-                    p.WaitForExit(5000);
+                    // 用异步读取 + 超时，避免 java 卡住时 ReadToEnd 永久阻塞 UI 线程池
+                    var errTask = p.StandardError.ReadToEndAsync();
+                    var outTask = p.StandardOutput.ReadToEndAsync();
+                    if (!p.WaitForExit(5000))
+                    {
+                        try { p.Kill(); } catch { }
+                        return null;
+                    }
+                    var text = errTask.GetAwaiter().GetResult() + outTask.GetAwaiter().GetResult();
                     var version = Regex.Match(text, @"java\.version\s*=\s*([^\s]+)")?.Groups[1].Value ?? "";
                     var arch = Regex.Match(text, @"os\.arch\s*=\s*([^\s]+)")?.Groups[1].Value ?? "";
                     if (string.IsNullOrEmpty(version))

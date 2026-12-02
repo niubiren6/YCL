@@ -1,5 +1,6 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -13,6 +14,173 @@ using Newtonsoft.Json.Linq;
 
 namespace YCL.Core
 {
+    /// <summary>带 HTTP 状态码的请求异常：用于区分「可重试」与「立即失败」（401/403/404）。</summary>
+    public class HttpStatusException : Exception
+    {
+        public HttpStatusCode Status { get; private set; }
+        public HttpStatusException(HttpStatusCode status, string url)
+            : base($"HTTP {(int)status} {status}：{url}")
+        {
+            Status = status;
+        }
+
+        /// <summary>不可重试的状态：鉴权失败、不存在，重试只是浪费时间。</summary>
+        public bool IsFatal => Status == HttpStatusCode.Unauthorized || Status == HttpStatusCode.Forbidden
+                               || Status == HttpStatusCode.NotFound || Status == HttpStatusCode.Gone;
+        public bool IsRateLimited => (int)Status == 429;
+    }
+    /// <summary>
+    /// 全局限速器：令牌桶，每 100~200ms 补充一次。
+    /// MaxDownloadSpeed=0 表示不限速；所有下载线程共享同一个桶，限制的是总速度。
+    /// </summary>
+    internal sealed class SpeedLimiter
+    {
+        private static SpeedLimiter _current;
+        private static double _currentLimit = -1;
+
+        private readonly object _gate = new object();
+        private readonly double _bytesPerSecond;
+        private double _tokens;
+        private DateTime _last = DateTime.UtcNow;
+
+        public static SpeedLimiter Current
+        {
+            get
+            {
+                var mbps = Math.Max(0.0, Config.Current.MaxDownloadSpeed);
+                lock (typeof(SpeedLimiter))
+                {
+                    if (_current == null || _currentLimit != mbps)
+                    {
+                        _current = new SpeedLimiter(mbps);
+                        _currentLimit = mbps;
+                    }
+                    return _current;
+                }
+            }
+        }
+
+        private SpeedLimiter(double mbps)
+        {
+            _bytesPerSecond = mbps * 1024.0 * 1024.0;
+            _tokens = _bytesPerSecond / 4; // 允许 250ms 的突发
+        }
+
+        public bool Enabled { get { return _bytesPerSecond > 0; } }
+
+        public async Task WaitAsync(int bytes, CancellationToken ct)
+        {
+            if (!Enabled) return;
+            var capacity = _bytesPerSecond / 4;
+            while (true)
+            {
+                double delayMs;
+                lock (_gate)
+                {
+                    var now = DateTime.UtcNow;
+                    _tokens = Math.Min(capacity, _tokens + (now - _last).TotalSeconds * _bytesPerSecond);
+                    _last = now;
+                    _tokens -= bytes;
+                    if (_tokens >= 0) return;
+                    delayMs = Math.Min(200.0, -_tokens / _bytesPerSecond * 1000.0);
+                }
+                await Task.Delay((int)Math.Max(1, delayMs), ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 全局下载计量：累计字节、实时速率、活跃连接数。
+    /// 任务管理器（§10.7）用它显示「速度 / 已下载 / 线程数」，不必让每个调用方自己统计。
+    /// </summary>
+    public static class DownloadMeter
+    {
+        private static readonly object Gate = new object();
+        private static long _total;
+        private static long _lastSample;
+        private static DateTime _lastAt = DateTime.UtcNow;
+        private static double _speed;
+        private static int _active;
+        private static int _peakActive;
+
+        /// <summary>本次运行累计下载字节数。</summary>
+        public static long TotalBytes => Interlocked.Read(ref _total);
+
+        /// <summary>当前活跃连接数。</summary>
+        public static int ActiveConnections => Volatile.Read(ref _active);
+
+        /// <summary>本次运行出现过的最大并发连接数。</summary>
+        public static int PeakConnections => Volatile.Read(ref _peakActive);
+
+        /// <summary>最近一次采样得到的瞬时速度（字节/秒）。</summary>
+        public static double Speed
+        {
+            get { lock (Gate) return _speed; }
+        }
+
+        internal static void Add(int bytes)
+        {
+            if (bytes <= 0) return;
+            Interlocked.Add(ref _total, bytes);
+        }
+
+        internal static void Enter()
+        {
+            var now = Interlocked.Increment(ref _active);
+            if (now > Volatile.Read(ref _peakActive)) Volatile.Write(ref _peakActive, now);
+        }
+
+        internal static void Exit()
+        {
+            if (Interlocked.Decrement(ref _active) < 0) Interlocked.Exchange(ref _active, 0);
+        }
+
+        /// <summary>按已累计字节数计算速率，界面每 300ms 调用一次即可。</summary>
+        public static void Sample()
+        {
+            lock (Gate)
+            {
+                var now = DateTime.UtcNow;
+                var elapsed = (now - _lastAt).TotalSeconds;
+                if (elapsed < 0.2) return;
+                var total = Interlocked.Read(ref _total);
+                _speed = Math.Max(0, (total - _lastSample) / elapsed);
+                _lastSample = total;
+                _lastAt = now;
+            }
+        }
+
+        /// <summary>断点续传或跳过已有文件时，把已存在字节计入总量，避免速度曲线从 0 突变。</summary>
+        internal static void Seed(long bytes)
+        {
+            if (bytes <= 0) return;
+            Interlocked.Add(ref _total, bytes);
+            lock (Gate) _lastSample = Interlocked.Read(ref _total);
+        }
+
+        public static string SpeedText
+        {
+            get
+            {
+                var s = Speed;
+                if (s < 1024) return s <= 0 ? "0 B/s" : s.ToString("F0") + " B/s";
+                if (s < 1024 * 1024) return (s / 1024).ToString("F1") + " KB/s";
+                return (s / 1024 / 1024).ToString("F2") + " MB/s";
+            }
+        }
+
+        public static string TotalText
+        {
+            get
+            {
+                var t = TotalBytes;
+                if (t < 1024 * 1024) return (t / 1024.0).ToString("F1") + " KB";
+                if (t < 1024L * 1024 * 1024) return (t / 1024.0 / 1024).ToString("F1") + " MB";
+                return (t / 1024.0 / 1024 / 1024).ToString("F2") + " GB";
+            }
+        }
+    }
+
     /// <summary>统一下载器：镜像替换、重试、SHA1 校验、并发下载。</summary>
     public static class Downloader
     {
@@ -33,11 +201,61 @@ namespace YCL.Core
             return c;
         }
 
+        /// <summary>自动模式测速结果：bmclapi / official。默认先用镜像，测速后再纠正。</summary>
+        private static string _fastSource = "bmclapi";
+
+        /// <summary>当前实际使用的源（供界面显示与日志排查）。</summary>
+        public static string CurrentSource
+        {
+            get
+            {
+                var mode = Config.Current.DownloadSource ?? "auto";
+                if (string.Equals(mode, "auto", StringComparison.OrdinalIgnoreCase)) return _fastSource;
+                return string.Equals(mode, "bmclapi", StringComparison.OrdinalIgnoreCase) ? "bmclapi" : "official";
+            }
+        }
+
+        /// <summary>
+        /// 自动模式测速：分别拉一次版本清单，谁先回来用谁。
+        /// 只在启动时跑一次，失败就保持默认的 BMCLAPI。
+        /// </summary>
+        public static async Task ProbeSourceAsync(CancellationToken ct = default)
+        {
+            if (!string.Equals(Config.Current.DownloadSource ?? "auto", "auto", StringComparison.OrdinalIgnoreCase)) return;
+            const string official = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
+            const string mirror = "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json";
+            var mirrorMs = await ProbeOneAsync(mirror, ct).ConfigureAwait(false);
+            var officialMs = await ProbeOneAsync(official, ct).ConfigureAwait(false);
+            if (mirrorMs <= 0 && officialMs <= 0) return;
+            _fastSource = mirrorMs > 0 && (officialMs <= 0 || mirrorMs <= officialMs) ? "bmclapi" : "official";
+            Log.Info($"下载源测速：BMCLAPI {mirrorMs}ms / 官方 {officialMs}ms → 使用 {_fastSource}");
+        }
+
+        private static async Task<long> ProbeOneAsync(string url, CancellationToken ct)
+        {
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+                using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    cts.CancelAfter(6000);
+                    using (var resp = await Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false))
+                    {
+                        if (!resp.IsSuccessStatusCode) return -1;
+                        sw.Stop();
+                        return sw.ElapsedMilliseconds;
+                    }
+                }
+            }
+            catch { return -1; }
+        }
+
         /// <summary>根据设置把官方源替换为 BMCLAPI 镜像。</summary>
         public static string Mirror(string url)
         {
             if (url == null) return null;
-            if (!string.Equals(Config.Current.DownloadSource, "bmclapi", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(CurrentSource, "bmclapi", StringComparison.OrdinalIgnoreCase))
                 return url;
             return url
                 .Replace("https://launchermeta.mojang.com", "https://bmclapi2.bangbang93.com")
@@ -48,53 +266,182 @@ namespace YCL.Core
                 .Replace("https://resources.download.minecraft.net", "https://bmclapi2.bangbang93.com/assets");
         }
 
-        public static async Task<string> GetStringAsync(string url, CancellationToken ct = default)
+        /// <summary>统一发送 GET 文本请求：镜像失败自动回退官方源。</summary>
+        public static async Task<string> GetStringAsync(string url, CancellationToken ct = default,
+            IDictionary<string, string> headers = null)
+        {
+            var mirrored = Mirror(url);
+            try
+            {
+                return await GetStringCoreAsync(url, ct, headers, true).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) when (mirrored != url)
+            {
+                // 镜像挂了（DNS/证书/超时）时再试一次官方地址，避免下载页直接空白
+                Log.Warn("镜像请求失败，回退官方源：" + url + " → " + ex.Message);
+                return await GetStringCoreAsync(url, ct, headers, false).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>429 等 10 秒重试，401/403/404 立即失败，其余退避重试 3 次。</summary>
+        private static async Task<string> GetStringCoreAsync(string url, CancellationToken ct,
+            IDictionary<string, string> headers, bool useMirror)
         {
             Exception last = null;
             for (var i = 0; i < 3; i++)
             {
                 try
                 {
-                    using (var resp = await Client.GetAsync(Mirror(url), ct).ConfigureAwait(false))
+                    using (var request = new HttpRequestMessage(HttpMethod.Get, useMirror ? Mirror(url) : url))
                     {
-                        resp.EnsureSuccessStatusCode();
-                        return await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        ApplyHeaders(request, headers);
+                        using (var resp = await Client.SendAsync(request, ct).ConfigureAwait(false))
+                        {
+                            if (!resp.IsSuccessStatusCode)
+                            {
+                                var status = new HttpStatusException(resp.StatusCode, url);
+                                // 403 在 CurseForge 上存在「同一 URL 这次 403、下次 200」的抖动
+                                // （实测同一 Key 同一地址两次结果不同），因此 JSON 接口重试一次再放弃。
+                                if (status.Status == HttpStatusCode.Forbidden && i < 2)
+                                {
+                                    await Task.Delay(1000, ct).ConfigureAwait(false);
+                                    continue;
+                                }
+                                if (status.IsFatal) throw status;
+                                if (status.IsRateLimited)
+                                {
+                                    last = status;
+                                    await Task.Delay(10000, ct).ConfigureAwait(false);
+                                    continue;
+                                }
+                                throw status;
+                            }
+                            return await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        }
                     }
                 }
-                catch (Exception ex) when (!(ex is OperationCanceledException))
+                catch (HttpStatusException ex) when (ex.IsFatal) { throw; }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
                 {
                     last = ex;
-                    await Task.Delay(400 * (i + 1), ct).ConfigureAwait(false);
+                    await Task.Delay(RetryDelay(i), ct).ConfigureAwait(false);
                 }
             }
             throw new Exception("请求失败：" + url + "\n" + last?.Message, last);
         }
 
-        /// <summary>POST JSON 并返回解析后的对象（Modrinth 批量查询用）。</summary>
-        public static async Task<JObject> PostJsonAsync(string url, string json, CancellationToken ct = default)
+        /// <summary>退避间隔：首次较长（网络抖动常见），随后缩短再拉长。</summary>
+        private static int RetryDelay(int attempt)
         {
-            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
-            using (var response = await Client.PostAsync(Mirror(url), content, ct).ConfigureAwait(false))
+            if (attempt == 0) return 2000;
+            if (attempt == 1) return 500;
+            return 8000;
+        }
+
+
+        /// <summary>把自定义请求头（如 CurseForge 的 x-api-key）附加到请求上。</summary>
+        private static void ApplyHeaders(HttpRequestMessage request, IDictionary<string, string> headers)
+        {
+            if (headers == null) return;
+            foreach (var pair in headers)
             {
-                response.EnsureSuccessStatusCode();
-                var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                return JObject.Parse(text);
+                if (string.IsNullOrEmpty(pair.Key) || string.IsNullOrEmpty(pair.Value)) continue;
+                request.Headers.TryAddWithoutValidation(pair.Key, pair.Value);
             }
         }
 
-        /// <summary>POST JSON 并返回数组。</summary>
-        public static async Task<JArray> PostJsonArrayAsync(string url, string json, CancellationToken ct = default)
+        /// <summary>
+        /// CurseForge 自 2026-07-16 起对 CDN 直链下载强制要求 API Key，
+        /// 未携带的请求直接返回 401。这里按目标主机自动附加，密钥不会发给第三方域名。
+        /// </summary>
+        private static readonly string[] CurseForgeHosts =
         {
-            using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
-            using (var response = await Client.PostAsync(Mirror(url), content, ct).ConfigureAwait(false))
+            "api.curseforge.com",
+            "edge.forgecdn.net",
+            "mediafilez.forgecdn.net"
+        };
+
+        internal static void ApplyCdnAuth(HttpRequestMessage request, string url)
+        {
+            if (request == null || string.IsNullOrEmpty(url)) return;
+            Uri uri;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out uri)) return;
+            if (!CurseForgeHosts.Any(h => string.Equals(uri.Host, h, StringComparison.OrdinalIgnoreCase))) return;
+
+            var key = Environment.GetEnvironmentVariable("PCL_CURSEFORGE_API_KEY");
+            if (string.IsNullOrWhiteSpace(key)) key = Config.Current.CurseForgeApiKey;
+            if (string.IsNullOrWhiteSpace(key)) return;
+            key = key.Trim();
+
+            // cfc_ 开头的新式令牌走 Authorization: Key（API 主机），
+            // 而 CDN 直链仍按旧规则用 x-api-key。
+            var isApi = string.Equals(uri.Host, "api.curseforge.com", StringComparison.OrdinalIgnoreCase);
+            if (isApi && key.StartsWith("cfc_", StringComparison.OrdinalIgnoreCase))
             {
-                response.EnsureSuccessStatusCode();
-                var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                return JArray.Parse(text);
+                if (!request.Headers.Contains("Authorization"))
+                    request.Headers.TryAddWithoutValidation("Authorization", "Key " + key);
+                return;
             }
+            if (request.Headers.Contains("x-api-key")) return;
+            request.Headers.TryAddWithoutValidation("x-api-key", key);
         }
-        public static async Task<JObject> GetJsonAsync(string url, CancellationToken ct = default)
-            => JObject.Parse(await GetStringAsync(url, ct).ConfigureAwait(false));
+
+        /// <summary>POST JSON 并返回解析后的对象（Modrinth 批量查询用）。带 3 次重试。</summary>
+        public static async Task<JObject> PostJsonAsync(string url, string json, CancellationToken ct = default,
+            IDictionary<string, string> headers = null)
+            => JObject.Parse(await PostStringAsync(url, json, ct, headers).ConfigureAwait(false));
+
+        /// <summary>POST JSON 并返回数组，带 3 次重试。</summary>
+        public static async Task<JArray> PostJsonArrayAsync(string url, string json, CancellationToken ct = default,
+            IDictionary<string, string> headers = null)
+            => JArray.Parse(await PostStringAsync(url, json, ct, headers).ConfigureAwait(false));
+
+        private static async Task<string> PostStringAsync(string url, string json, CancellationToken ct,
+            IDictionary<string, string> headers)
+        {
+            Exception last = null;
+            for (var i = 0; i < 3; i++)
+            {
+                try
+                {
+                    using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
+                    using (var request = new HttpRequestMessage(HttpMethod.Post, Mirror(url)) { Content = content })
+                    {
+                        ApplyHeaders(request, headers);
+                        using (var response = await Client.SendAsync(request, ct).ConfigureAwait(false))
+                        {
+                            if (!response.IsSuccessStatusCode)
+                            {
+                                var status = new HttpStatusException(response.StatusCode, url);
+                                if (status.IsFatal) throw status;
+                                if (status.IsRateLimited)
+                                {
+                                    last = status;
+                                    await Task.Delay(10000, ct).ConfigureAwait(false);
+                                    continue;
+                                }
+                                throw status;
+                            }
+                            return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        }
+                    }
+                }
+                catch (HttpStatusException ex) when (ex.IsFatal) { throw; }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    last = ex;
+                    await Task.Delay(RetryDelay(i), ct).ConfigureAwait(false);
+                }
+            }
+            throw new Exception("POST 请求失败：" + url + "\n" + last?.Message, last);
+        }
+
+        public static async Task<JObject> GetJsonAsync(string url, CancellationToken ct = default,
+            IDictionary<string, string> headers = null)
+            => JObject.Parse(await GetStringAsync(url, ct, headers).ConfigureAwait(false));
 
         /// <summary>
         /// 下载单个文件：支持断点续传（.part）与大文件分段并发；镜像失败自动回退官方源。
@@ -114,10 +461,14 @@ namespace YCL.Core
 
             Directory.CreateDirectory(Path.GetDirectoryName(path));
 
+            // 磁盘空间预检（文档 §10.6 / §16）：剩余空间不够就立刻失败，避免下到一半写坏文件
+            EnsureFreeSpace(path, size);
+
             var candidates = new List<string> { Mirror(url) };
             if (candidates[0] != url) candidates.Add(url);
 
             Exception last = null;
+            var rateLimitedCount = 0;
             foreach (var candidate in candidates)
             for (var attempt = 0; attempt < 3; attempt++)
             {
@@ -134,14 +485,48 @@ namespace YCL.Core
                     progress?.Report(1);
                     return;
                 }
-                catch (Exception ex) when (!(ex is OperationCanceledException))
+                catch (HttpStatusException ex) when (ex.IsFatal)
                 {
                     last = ex;
-                    await Task.Delay(500 * (attempt + 1), ct).ConfigureAwait(false);
+                    // 403 偶发（CDN 鉴权抖动）：先重试一次再判定失败
+                    if (ex.Status == HttpStatusCode.Forbidden && attempt == 0)
+                    {
+                        await Task.Delay(1000, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    // 401/403/404：换源还有机会（镜像 404 不代表官方 404），
+                    // 但官方源都失败了就没必要重试，直接抛出明确原因。
+                    if (candidate == url) throw new Exception(BuildFatalMessage(ex, path), ex);
+                    break;
+                }
+                catch (HttpStatusException ex) when (ex.IsRateLimited)
+                {
+                    last = ex;
+                    if (++rateLimitedCount > 3)
+                        throw new Exception("下载被限流（HTTP 429）：连续 3 次等待后仍被拒绝，请稍后再试或更换下载源。\n" + path, ex);
+                    await Task.Delay(10000, ct).ConfigureAwait(false);
+                    attempt--; // 429 不计入失败次数，等够时间再来
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    last = ex;
+                    await Task.Delay(RetryDelay(attempt), ct).ConfigureAwait(false);
                 }
             }
             throw new Exception("下载失败：" + url + "\n" + last?.Message, last);
         }
+
+        /// <summary>把致命状态码翻译成可操作的中文提示（§16）。</summary>
+        private static string BuildFatalMessage(HttpStatusException ex, string path)
+        {
+            if (ex.Status == HttpStatusCode.Unauthorized || ex.Status == HttpStatusCode.Forbidden)
+                return $"下载被拒绝（HTTP {(int)ex.Status}）：CurseForge 资源需要有效的 API Key，请到设置页填写后重试。\n{path}";
+            if (ex.Status == HttpStatusCode.NotFound)
+                return $"文件不存在（HTTP 404）：该版本可能已被作者删除或更换了文件名。\n{path}";
+            return ex.Message;
+        }
+
 
         private static async Task DownloadCoreAsync(string url, string path, long expectedSize,
             IProgress<double> progress, CancellationToken ct)
@@ -151,9 +536,12 @@ namespace YCL.Core
             {
                 try
                 {
-                    using (var head = await Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, url), ct).ConfigureAwait(false))
+                    var headRequest = new HttpRequestMessage(HttpMethod.Head, url);
+                    ApplyCdnAuth(headRequest, url);
+                    using (var head = await Client.SendAsync(headRequest, ct).ConfigureAwait(false))
                         total = head.Content.Headers.ContentLength ?? -1;
                 }
+                catch (OperationCanceledException) { throw; }
                 catch { total = -1; }
             }
 
@@ -190,14 +578,17 @@ namespace YCL.Core
 
             var request = new HttpRequestMessage(HttpMethod.Get, url);
             if (existing > 0) request.Headers.Range = new RangeHeaderValue(existing, null);
+            ApplyCdnAuth(request, url);
 
             using (var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
             {
+                if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.PartialContent)
+                    throw new HttpStatusException(response.StatusCode, url);
                 if (existing > 0 && response.StatusCode == HttpStatusCode.OK) existing = 0; // 忽略 Range，从头开始
-                response.EnsureSuccessStatusCode();
 
                 var contentLength = response.Content.Headers.ContentLength;
                 var totalSize = contentLength.HasValue ? existing + contentLength.Value : total;
+                var limiter = SpeedLimiter.Current;
 
                 using (var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                 using (var destination = new FileStream(part, existing > 0 ? FileMode.Append : FileMode.Create,
@@ -206,12 +597,20 @@ namespace YCL.Core
                     var buffer = new byte[81920];
                     long done = existing;
                     int read;
-                    while ((read = await source.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
+                    if (existing > 0) DownloadMeter.Seed(existing);
+                    DownloadMeter.Enter();
+                    try
                     {
-                        await destination.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
-                        done += read;
-                        if (totalSize > 0) progress?.Report((double)done / totalSize.Value);
+                        while ((read = await source.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
+                        {
+                            await destination.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
+                            done += read;
+                            DownloadMeter.Add(read);
+                            if (totalSize > 0) progress?.Report((double)done / totalSize.Value);
+                            await limiter.WaitAsync(read, ct).ConfigureAwait(false);
+                        }
                     }
+                    finally { DownloadMeter.Exit(); }
                 }
             }
 
@@ -221,12 +620,14 @@ namespace YCL.Core
             MoveOverwrite(part, path);
         }
 
-        /// <summary>分段并发下载，每段独立 .part，合并后校验大小。</summary>
+        /// <summary>分段并发下载，每段独立 .part，合并后校验大小。段数取自「下载并发线程数」设置。</summary>
         private static async Task SegmentedAsync(string url, string path, long total, IProgress<double> progress, CancellationToken ct)
         {
-            const int segments = 4;
+            var segments = Math.Max(1, Math.Min(16, Config.Current.DownloadThreads));
+            if (segments <= 1) throw new Exception("分段下载已关闭");
             var parts = new string[segments];
             long done = 0;
+            var limiter = SpeedLimiter.Current;
             var tasks = new List<Task>();
 
             for (var i = 0; i < segments; i++)
@@ -235,7 +636,6 @@ namespace YCL.Core
                 var end = total * (i + 1) / segments - 1;
                 var part = path + ".part" + i;
                 parts[i] = part;
-                var index = i;
 
                 tasks.Add(Task.Run(async () =>
                 {
@@ -248,23 +648,35 @@ namespace YCL.Core
 
                     var request = new HttpRequestMessage(HttpMethod.Get, url);
                     request.Headers.Range = new RangeHeaderValue(start + existing, end);
+                    ApplyCdnAuth(request, url);
 
                     using (var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
                     {
                         if (response.StatusCode != HttpStatusCode.PartialContent)
+                        {
+                            if (!response.IsSuccessStatusCode) throw new HttpStatusException(response.StatusCode, url);
                             throw new Exception("服务器不支持分段下载");
+                        }
                         using (var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                         using (var destination = new FileStream(part, existing > 0 ? FileMode.Append : FileMode.Create,
                                    FileAccess.Write, FileShare.Read, 81920, true))
                         {
                             var buffer = new byte[81920];
                             int read;
-                            while ((read = await source.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
+                            if (existing > 0) DownloadMeter.Seed(existing);
+                            DownloadMeter.Enter();
+                            try
                             {
-                                await destination.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
-                                var current = Interlocked.Add(ref done, read);
-                                progress?.Report(Math.Min(1, (double)current / total));
+                                while ((read = await source.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
+                                {
+                                    await destination.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
+                                    var current = Interlocked.Add(ref done, read);
+                                    DownloadMeter.Add(read);
+                                    progress?.Report(Math.Min(1, (double)current / total));
+                                    await limiter.WaitAsync(read, ct).ConfigureAwait(false);
+                                }
                             }
+                            finally { DownloadMeter.Exit(); }
                         }
                     }
                 }, ct));
@@ -290,6 +702,31 @@ namespace YCL.Core
             foreach (var part in parts) { try { File.Delete(part); } catch { } }
             progress?.Report(1);
         }
+        /// <summary>
+        /// 磁盘空间预检：需要 size + 20MB 余量。size 未知时只要求 20MB（避免把盘写满）。
+        /// 目标目录所在盘与数据目录不同也按目标盘判断。
+        /// </summary>
+        private static void EnsureFreeSpace(string path, long size)
+        {
+            try
+            {
+                var full = Path.GetFullPath(path);
+                var root = Path.GetPathRoot(full);
+                if (string.IsNullOrEmpty(root)) return;
+                var drive = new DriveInfo(root);
+                if (!drive.IsReady) return;
+                var needed = (size > 0 ? size : 0) + 20L * 1024 * 1024;
+                if (drive.AvailableFreeSpace < needed)
+                    throw new Exception($"磁盘空间不足：还需要 {needed / 1024.0 / 1024:F0} MB，" +
+                                        $"但 {root} 只剩 {drive.AvailableFreeSpace / 1024.0 / 1024:F0} MB。\n请清理磁盘后重试。");
+            }
+            catch (Exception ex) when (!(ex.Message.StartsWith("磁盘空间不足", StringComparison.Ordinal)))
+            {
+                // DriveInfo 在部分网络盘上会抛异常，失败时不做拦截
+                Log.Warn("磁盘空间检查失败（忽略）：" + ex.Message);
+            }
+        }
+
         /// <summary>批量下载（带并发上限），progress 报告总体进度 0~1。</summary>
         public static async Task DownloadManyAsync(IEnumerable<(string Url, string Path, string Sha1, long Size)> files,
             int concurrency = 8, IProgress<double> progress = null, CancellationToken ct = default)
