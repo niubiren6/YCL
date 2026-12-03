@@ -34,27 +34,69 @@ namespace YCL.Minecraft
             catch (Exception ex) { Log.Warn(what + "失败：" + ex.Message); }
         }
 
-        // ---------- options.txt：语言 / 全屏 ----------
+        // ---------- options.txt：语言 / 全屏 / 皮肤资源包 ----------
 
         private static void ConfigureOptionsTxt(string gameDir, McVersion version, Account account)
         {
             var file = Path.Combine(gameDir, "options.txt");
             if (!File.Exists(file)) return;
 
+            var lines = File.ReadAllLines(file).ToList();
+            var changed = false;
+
+            // ---- 语言：与 PCL 一致（ModLaunch.vb §8.8③ / #3844）----
+            // 只有「没有语言项」或「还没有存档」时才改成中文；玩家自己设过语言就保持不动。
+            var currentLang = ReadOption(lines, "lang:");
+            var hasSaves = Directory.Exists(Path.Combine(gameDir, "saves"));
+            var requiredLang = string.IsNullOrEmpty(currentLang)
+                               || string.Equals(currentLang, "none", StringComparison.OrdinalIgnoreCase)
+                               || !hasSaves
+                ? "zh_cn"
+                : currentLang;
+
             var major = MajorOf(version.Id);
             var minor = MinorOf(version.Id);
-            // 1.11 及以前用 zh_cn，1.12 起用 zh_CN
-            var language = major < 1 || (major == 1 && minor <= 11) ? "zh_cn" : "zh_CN";
+            if (major < 1 || (major == 1 && minor <= 10))
+            {
+                // 1.10 及以前要求语言代码后两位大写，否则会崩溃/显示异常
+                if (requiredLang.Length >= 2)
+                    requiredLang = requiredLang.Substring(0, requiredLang.Length - 2)
+                                   + requiredLang.Substring(requiredLang.Length - 2).ToUpperInvariant();
+            }
 
-            var lines = File.ReadAllLines(file).ToList();
-            ReplaceLine(lines, "lang:", "lang:" + language);
-            ReplaceLine(lines, "fullscreen:", "fullscreen:" + (Config.Current.Fullscreen ? "true" : "false").ToLowerInvariant());
-            SetResourcePack(lines, ShouldUseSkinPack(account) ? SkinPackName : null);
+            if (!string.Equals(currentLang, requiredLang, StringComparison.Ordinal))
+            {
+                ReplaceLine(lines, "lang:", "lang:" + requiredLang);
+                changed = true;
+                Log.Info($"options.txt 语言：{currentLang ?? "(空)"} → {requiredLang}");
+            }
+
+            // ---- 全屏：只在勾选「启动时全屏」时写 true ----
+            // 没勾选就保持玩家自己的设置（PCL 的「默认」分支不写），否则每次启动都会把窗口模式重置。
+            if (Config.Current.Fullscreen)
+            {
+                if (!string.Equals(ReadOption(lines, "fullscreen:"), "true", StringComparison.OrdinalIgnoreCase))
+                {
+                    ReplaceLine(lines, "fullscreen:", "fullscreen:true");
+                    changed = true;
+                }
+            }
+
+            // ---- 离线皮肤资源包：只增删自己的条目，保留玩家已有材质包 ----
+            if (SetResourcePack(lines, ShouldUseSkinPack(account) ? SkinPackName : null)) changed = true;
+
+            if (!changed) return;
 
             // 备份一次，用户改坏后可以找回原始设置（Yosbr 等 Mod 也会读这个文件）
             var backup = file + ".ycl.bak";
             if (!File.Exists(backup)) File.Copy(file, backup, true);
             File.WriteAllLines(file, lines, new UTF8Encoding(false));
+        }
+
+        private static string ReadOption(System.Collections.Generic.List<string> lines, string prefix)
+        {
+            var line = lines.FirstOrDefault(l => l.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+            return line == null ? null : line.Substring(prefix.Length).Trim();
         }
 
         private static void ReplaceLine(System.Collections.Generic.List<string> lines, string prefix, string value)
@@ -64,8 +106,8 @@ namespace YCL.Minecraft
             else lines[index] = value;
         }
 
-        /// <summary>把 PCL2 Skin.zip 加进/移出 resourcePacks，保留玩家已有的其他材质包。</summary>
-        private static void SetResourcePack(System.Collections.Generic.List<string> lines, string addPack)
+        /// <summary>把离线皮肤资源包加进/移出 resourcePacks，保留玩家已有的其他材质包。返回是否修改。</summary>
+        private static bool SetResourcePack(System.Collections.Generic.List<string> lines, string addPack)
         {
             var index = lines.FindIndex(l => l.StartsWith("resourcePacks:", StringComparison.OrdinalIgnoreCase));
             var list = new System.Collections.Generic.List<string>();
@@ -79,14 +121,17 @@ namespace YCL.Minecraft
                 }
                 catch { /* 格式异常时按空列表处理 */ }
             }
+
+            var before = string.Join("|", list);
             list.RemoveAll(p => string.Equals(p, SkinPackName, StringComparison.OrdinalIgnoreCase));
-            if (!string.IsNullOrEmpty(addPack) && list.Count == 0) list.Add(addPack);
-            if (index >= 0 || !string.IsNullOrEmpty(addPack))
-            {
-                var value = "resourcePacks:" + new JArray(list).ToString(Newtonsoft.Json.Formatting.None);
-                if (index < 0) lines.Add(value);
-                else lines[index] = value;
-            }
+            if (!string.IsNullOrEmpty(addPack) && !list.Contains(addPack, StringComparer.OrdinalIgnoreCase)) list.Add(addPack);
+            var after = string.Join("|", list);
+            if (before == after) return false;
+
+            var value = "resourcePacks:" + new JArray(list).ToString(Newtonsoft.Json.Formatting.None);
+            if (index < 0) lines.Add(value);
+            else lines[index] = value;
+            return true;
         }
 
         // ---------- launcher_profiles.json：仅微软账号 ----------

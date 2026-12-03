@@ -293,12 +293,15 @@ namespace YCL.UI
         {
             switch (loader)
             {
+                // 与 PCL ModMinecraft.vb 的 State → Blocks 映射保持一致
                 case "Fabric": return "Fabric.png";
                 case "OptiFabric": return "OptiFabric.png";
                 case "Forge": return "Anvil.png";
                 case "NeoForge": return "NeoForge.png";
+                case "OptiFine": return "GrassPath.png";
                 case "Quilt": return "Egg.png";
-                default: return "GoldBlock.png";
+                case "LiteLoader": return "Egg.png";
+                default: return "RedstoneBlock.png";
             }
         }
 
@@ -306,6 +309,7 @@ namespace YCL.UI
         {
             if (string.Equals(type, "snapshot", StringComparison.OrdinalIgnoreCase)) return "CommandBlock.png";
             if (type != null && type.StartsWith("old", StringComparison.OrdinalIgnoreCase)) return "CobbleStone.png";
+            if (string.Equals(type, "fool", StringComparison.OrdinalIgnoreCase)) return "GoldBlock.png";
             return "Grass.png";
         }
 
