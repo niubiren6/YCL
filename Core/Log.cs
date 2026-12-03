@@ -11,6 +11,31 @@ namespace YCL.Core
         private static readonly object Lock = new object();
         public static string FilePath => Paths.Data + "Log.txt";
 
+        /// <summary>启动时轮换日志（PCL 的 Log1~5 行为），避免单个文件无限变大。</summary>
+        public static void Init()
+        {
+            try
+            {
+                Paths.EnsureDataDir();
+                var file = FilePath;
+                if (!File.Exists(file)) return;
+                if (new FileInfo(file).Length < 4 * 1024 * 1024) return;
+
+                for (var i = 5; i >= 1; i--)
+                {
+                    var older = Paths.Data + $"Log.{i}.txt";
+                    var newer = i == 1 ? file : Paths.Data + $"Log.{i - 1}.txt";
+                    if (!File.Exists(newer)) continue;
+                    if (File.Exists(older)) File.Delete(older);
+                    File.Move(newer, older);
+                }
+            }
+            catch
+            {
+                // 轮换失败不影响启动
+            }
+        }
+
         /// <summary>每写一行触发一次，供界面显示。</summary>
         public static event Action<string> Written;
 

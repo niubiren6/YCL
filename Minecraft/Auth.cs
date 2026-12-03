@@ -43,21 +43,26 @@ namespace YCL.Minecraft
             };
         }
 
+        /// <summary>
+        /// 离线 UUID：与 PCL 的 McLoginLegacyUuid 完全一致
+        ///（名字长度 + 稳定哈希，第 13 位固定 3、第 17 位固定 9）。
+        /// 这样同一个离线名在 PCL 与 YCL 下 UUID 相同，存档/服务器数据可以互通。
+        /// </summary>
         public static string OfflineUuid(string name)
         {
-            using (var md5 = MD5.Create())
-            {
-                var hash = md5.ComputeHash(Encoding.UTF8.GetBytes("OfflinePlayer:" + name));
-                var sb = new StringBuilder();
-                for (var i = 0; i < 16; i++)
-                {
-                    if (i == 4 || i == 6 || i == 8 || i == 10) sb.Append('-');
-                    sb.Append(hash[i].ToString("x2"));
-                }
-                return sb.ToString();
-            }
+            name = name ?? "";
+            var full = name.Length.ToString("X").PadLeft(16, '0') +
+                       StableHash(name).ToString("X").PadLeft(16, '0');
+            return full.Substring(0, 12) + "3" + full.Substring(13, 3) + "9" + full.Substring(17, 15);
         }
 
+        /// <summary>PCL 的 GetStableHashCode：djb2 变体，结果跨环境稳定。</summary>
+        private static ulong StableHash(string text)
+        {
+            ulong result = 5381;
+            foreach (var ch in text) result = (result << 5) ^ result ^ ch;
+            return result ^ 0xA98F501BC684032FUL;
+        }
         /// <summary>第一步：申请设备代码，需要把 UserCode 展示给用户并打开浏览器。</summary>
         public static async Task<DeviceCodeInfo> StartDeviceCodeAsync(string clientId, CancellationToken ct = default)
         {

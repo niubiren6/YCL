@@ -92,12 +92,22 @@ namespace YCL.Minecraft
         }
 
         /// <summary>选一个能用的：设置指定的优先，否则取版本最高的 64 位。</summary>
-        public static JavaInfo Best(int minimumMajor = 8)
+        public static JavaInfo Best(int minimumMajor = 8, int maximumMajor = 0)
         {
             var list = Scan();
+            bool InRange(JavaInfo j) => j.Major >= minimumMajor && (maximumMajor <= 0 || j.Major <= maximumMajor);
+
             var configured = list.FirstOrDefault(j => string.Equals(j.Path, Config.Current.JavaPath, StringComparison.OrdinalIgnoreCase));
-            if (configured != null && configured.Major >= minimumMajor) return configured;
-            return list.FirstOrDefault(j => j.Major >= minimumMajor && j.Is64) ?? list.FirstOrDefault(j => j.Major >= minimumMajor);
+            if (configured != null && InRange(configured)) return configured;
+
+            var candidates = list.Where(InRange).ToList();
+            var best = candidates.Where(j => j.Is64).OrderByDescending(j => j.Major).FirstOrDefault()
+                       ?? candidates.OrderByDescending(j => j.Major).FirstOrDefault();
+            if (best != null) return best;
+
+            // 范围内没有可用的，退回只看下限（至少能启动，由游戏自己报错）
+            return list.FirstOrDefault(j => j.Major >= minimumMajor && j.Is64)
+                   ?? list.FirstOrDefault(j => j.Major >= minimumMajor);
         }
 
         /// <summary>运行 java -XshowSettings:properties -version 解析版本。</summary>

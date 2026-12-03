@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -74,6 +74,7 @@ namespace YCL
             };
             AppDomain.CurrentDomain.UnhandledException += (s, ev) =>
                 Log.Error(ev.ExceptionObject as Exception, "未处理的异常");
+            Log.Init();
             Log.Info("YCL 启动");
             if (!EnsureSingleInstance())
             {

@@ -3266,13 +3266,14 @@ namespace YCL
                         var probe = JavaFinder.Probe(customJava);
                         if (probe != null) return probe;
                     }
-                    return JavaFinder.Best(version.JavaVersion > 0 ? version.JavaVersion : 8);
+                    var requirement = JavaRequirement.For(version);
+                    return JavaFinder.Best(requirement.Min, requirement.Max);
                 });
 
                 if (java == null)
                 {
                     // 缺 Java 时自动下载 Mojang 运行时（文档 §7.3）
-                    var required = version.JavaVersion > 0 ? version.JavaVersion : 8;
+                    var required = JavaRequirement.For(version).Min;
                     Log.Warn($"没有找到 Java {required}+，尝试自动下载运行时");
                     var javaPath = await JavaRuntime.EnsureAsync(required, new Progress<InstallProgress>(p =>
                     {
