@@ -154,10 +154,31 @@ namespace YCL.Minecraft
             ["shader"] = "光影包"
         };
 
+        /// <summary>最近一次中文搜索的翻译说明（供界面显示）。</summary>
+        public static string LastChineseTranslation { get; private set; }
+
         public static async Task<List<ResourceProject>> SearchAsync(string projectType, string query, int limit = 20,
             string sortIndex = "relevance", string gameVersion = null, string loader = null, string category = null,
             int offset = 0, CancellationToken ct = default)
         {
+            // 中文搜索：先查内置词库翻成英文关键词（PCL 的做法），再用英文去请求
+            var directSlug = (string)null;
+            LastChineseTranslation = null;
+            if (WikiSearch.ContainsChinese(query) && string.Equals(projectType, "mod", StringComparison.OrdinalIgnoreCase))
+            {
+                if (WikiSearch.TryTranslate(query, out var slug, out var english, out var chineseName))
+                {
+                    Log.Info($"中文搜索「{query}」→ {chineseName}（{slug}），英文关键词「{english}」");
+                    LastChineseTranslation = $"「{query}」→ {chineseName}";
+                    query = english;
+                    directSlug = slug;
+                }
+                else
+                {
+                    Log.Warn($"中文搜索「{query}」在词库里没有匹配项");
+                }
+            }
+
             var cacheKey = $"search|{projectType}|{query}|{sortIndex}|{limit}|{offset}|{gameVersion}|{loader}|{category}";
             var sw = Stopwatch.StartNew();
             var cached = Cache.GetText(cacheKey, TimeSpan.FromMinutes(10));
@@ -193,6 +214,20 @@ namespace YCL.Minecraft
                     ProjectType = projectType
                 });
             }
+            // 中文命中的那个项目直接按 slug 取出来置顶（即使英文关键词没搜到它）
+            if (!string.IsNullOrEmpty(directSlug) && !list.Any(p => string.Equals(p.Slug, directSlug, StringComparison.OrdinalIgnoreCase)))
+            {
+                try
+                {
+                    var direct = await GetProjectAsync(directSlug, ct).ConfigureAwait(false);
+                    if (direct != null) list.Insert(0, direct);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("按 slug 获取项目失败：" + ex.Message);
+                }
+            }
+
             Log.Info($"Modrinth 搜索「{query}」({projectType})：{list.Count} 个结果，耗时 {sw.ElapsedMilliseconds} ms");
             return list;
         }

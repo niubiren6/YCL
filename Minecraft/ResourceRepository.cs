@@ -35,6 +35,9 @@ namespace YCL.Minecraft
         /// <summary>最近一次搜索中某个源失败的原因，供界面提示（null 表示全部正常）。</summary>
         public static string LastWarning { get; private set; }
 
+        /// <summary>最近一次中文搜索的翻译说明（供界面提示）。</summary>
+        public static string LastChineseTranslation { get; private set; }
+
         /// <summary>CurseForge 关键词搜索被 403 拒绝后的静默期：避免每次切分类都白打一次请求。</summary>
         private static DateTime _cfSearchBlockedUntil = DateTime.MinValue;
         private const string CfBlockedMessage = "CurseForge 拒绝关键词搜索（403，可改用项目 ID 直查）";
@@ -46,6 +49,28 @@ namespace YCL.Minecraft
             string sortIndex = "relevance", string gameVersion = null, string loader = null, string category = null,
             int offset = 0, CancellationToken ct = default)
         {
+            // 中文搜索：用内置词库把中文名翻成英文关键词，两个平台都用英文查，
+            // 再把命中的项目按 slug 置顶（与 PCL 的做法一致）。
+            var chineseSlug = (string)null;
+            LastChineseTranslation = null;
+            if (WikiSearch.ContainsChinese(query) &&
+                (string.Equals(projectType, "mod", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(projectType, "datapack", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(projectType, "modpack", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (WikiSearch.TryTranslate(query, out var slug, out var english, out var chineseName))
+                {
+                    Log.Info($"中文搜索「{query}」→ {chineseName}（{slug}），英文关键词「{english}」");
+                    LastChineseTranslation = $"「{query}」→ {chineseName}（{slug}）";
+                    query = english;
+                    chineseSlug = slug;
+                }
+                else
+                {
+                    Log.Warn($"中文搜索「{query}」在词库里没有匹配项，按原词搜索");
+                }
+            }
+
             var platforms = EnabledPlatforms();
             LastWarning = null;
             var tasks = new List<Task<List<ResourceProject>>>();
@@ -71,6 +96,17 @@ namespace YCL.Minecraft
 
             merged = Dedupe(merged);
             merged = Rank(merged, query, sortIndex);
+
+            // 中文命中的项目按 slug 精确取出并置顶
+            if (!string.IsNullOrEmpty(chineseSlug) && !merged.Any(p => string.Equals(p.Slug, chineseSlug, StringComparison.OrdinalIgnoreCase)))
+            {
+                try
+                {
+                    var direct = await Modrinth.GetProjectAsync(chineseSlug, ct).ConfigureAwait(false);
+                    if (direct != null) merged.Insert(0, direct);
+                }
+                catch (Exception ex) { Log.Warn("中文搜索按 slug 获取项目失败：" + ex.Message); }
+            }
 
             // 搜索词是纯数字时，额外按 CurseForge 项目 ID 直查一条并置顶。
             // 搜索接口被 403（Key 无搜索权限）时，这是 CurseForge 唯一可用的通道。

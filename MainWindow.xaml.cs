@@ -3767,6 +3767,8 @@ namespace YCL
                 var filters = new List<string>();
                 if (gameVersion != null) filters.Add(gameVersion);
                 if (loader != null) filters.Add(loader);
+                if (!string.IsNullOrEmpty(ResourceRepository.LastChineseTranslation))
+                    desc += " · 中文搜索 " + ResourceRepository.LastChineseTranslation;
                 var platformLabel = SourcePlatform.Text == "全部平台" ? "双平台" : SourcePlatform.Text;
                 SearchStatus.Text = $"{desc} · {platformLabel} · 共 {_projects.Count} 个" +
                                     (filters.Count > 0 ? " · " + string.Join(" / ", filters) : "") +

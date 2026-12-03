@@ -9,7 +9,7 @@
     <AssemblyName>YCL</AssemblyName>
     <Product>YCL</Product>
     <AssemblyTitle>YCL</AssemblyTitle>
-    <Version>0.1.7</Version>
+    <Version>0.1.8</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\YCL.ico</ApplicationIcon>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
@@ -38,6 +38,7 @@
     <EmbeddedResource Include="Assets\Blocks\*.png" LogicalName="YCL.Assets.Blocks.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Skins\*.png" LogicalName="YCL.Assets.Skins.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\NoIcon.png" LogicalName="YCL.Assets.NoIcon.png" />
+    <EmbeddedResource Include="Assets\WikiEntries.txt" LogicalName="YCL.Assets.WikiEntries.txt" />
     <EmbeddedResource Include="Assets\native\libwebp.dll" LogicalName="costura64.libwebp.dll" />
     <EmbeddedResource Include="Assets\native\libsharpyuv.dll" LogicalName="costura64.libsharpyuv.dll" />
   </ItemGroup>
