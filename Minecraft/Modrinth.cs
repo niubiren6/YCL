@@ -40,6 +40,119 @@ namespace YCL.Minecraft
         /// <summary>CurseForge 搜索结果里附带的主文件版本信息，供筛选与展示。</summary>
         public List<string> GameVersions { get; set; } = new List<string>();
         public List<string> Loaders { get; set; } = new List<string>();
+        /// <summary>中文译名（来自内置 WikiEntries 词库，没有则为空）。</summary>
+        public string ChineseName { get; set; }
+
+        /// <summary>分类标签（Modrinth categories / CurseForge categories）。</summary>
+        public List<string> Tags { get; set; } = new List<string>();
+
+        /// <summary>最后更新时间。</summary>
+        public DateTime? UpdatedAt { get; set; }
+
+        /// <summary>列表标题：有中文名时显示「中文名 | 英文名」，与 PCL 一致。</summary>
+        public string DisplayTitle => string.IsNullOrEmpty(ChineseName) ? Title : ChineseName + " | " + Title;
+
+        public bool HasTags => Tags != null && Tags.Count > 0;
+
+        /// <summary>分类标签的中文显示（最多两个）。</summary>
+        public string TagsText
+        {
+            get
+            {
+                if (Tags == null || Tags.Count == 0) return "";
+                return string.Join(" · ", Tags.Where(t => !string.IsNullOrWhiteSpace(t)).Take(2).Select(TranslateTag));
+            }
+        }
+
+        /// <summary>加载器 + 支持版本，例如「Fabric 1.14+」。</summary>
+        public string LoaderText
+        {
+            get
+            {
+                var loaders = (Loaders ?? new List<string>())
+                    .Where(l => !string.IsNullOrWhiteSpace(l) && !string.Equals(l, "minecraft", StringComparison.OrdinalIgnoreCase))
+                    .Select(Capitalize)
+                    .Distinct()
+                    .ToList();
+                var loaderText = loaders.Count == 0 ? "" : string.Join(" / ", loaders.Take(2));
+                var version = MinGameVersion();
+                if (string.IsNullOrEmpty(version)) return loaderText;
+                return loaderText.Length == 0 ? version + "+" : loaderText + " " + version + "+";
+            }
+        }
+
+        /// <summary>下载量按 亿/万 缩写（PCL 风格）。</summary>
+        public string DownloadsText
+        {
+            get
+            {
+                if (Downloads >= 100_000_000) return (Downloads / 100_000_000.0).ToString("0.##") + " 亿";
+                if (Downloads >= 10_000) return (Downloads / 10_000.0).ToString("0.#") + " 万";
+                return Downloads.ToString("N0");
+            }
+        }
+
+        /// <summary>最后更新时间的相对显示。</summary>
+        public string UpdatedText
+        {
+            get
+            {
+                if (!UpdatedAt.HasValue) return "";
+                var span = DateTime.Now - UpdatedAt.Value.ToLocalTime();
+                if (span.TotalMinutes < 60) return Math.Max(1, (int)span.TotalMinutes) + " 分钟前";
+                if (span.TotalHours < 24) return (int)span.TotalHours + " 小时前";
+                if (span.TotalDays < 30) return (int)span.TotalDays + " 天前";
+                if (span.TotalDays < 365) return (int)(span.TotalDays / 30) + " 个月前";
+                return (int)(span.TotalDays / 365) + " 年前";
+            }
+        }
+
+        private string MinGameVersion()
+        {
+            var versions = (GameVersions ?? new List<string>())
+                .Where(v => !string.IsNullOrWhiteSpace(v) && v[0] >= '0' && v[0] <= '9')
+                .OrderBy(v => VersionKey(v))
+                .ToList();
+            return versions.FirstOrDefault();
+        }
+
+        private static string VersionKey(string version)
+        {
+            var parts = version.Split('.');
+            var numbers = new int[3];
+            for (var i = 0; i < parts.Length && i < 3; i++) int.TryParse(parts[i], out numbers[i]);
+            return numbers[0].ToString("D4") + numbers[1].ToString("D3") + numbers[2].ToString("D3");
+        }
+
+        private static string Capitalize(string text) =>
+            string.IsNullOrEmpty(text) ? text : char.ToUpperInvariant(text[0]) + text.Substring(1);
+
+        private static string TranslateTag(string tag)
+        {
+            switch ((tag ?? "").ToLowerInvariant())
+            {
+                case "optimization": return "性能优化";
+                case "decoration": return "装饰";
+                case "library": return "支持库";
+                case "api": return "前置";
+                case "technology": return "科技";
+                case "magic": return "魔法";
+                case "adventure": return "冒险";
+                case "worldgen": return "世界生成";
+                case "storage": return "存储";
+                case "utility": return "实用";
+                case "equipment": return "装备";
+                case "mobs": return "生物";
+                case "food": return "食物";
+                case "management": return "管理";
+                case "game-mechanics": return "游戏机制";
+                case "transportation": return "交通";
+                case "datapack": return "数据包";
+                case "cursed": return "整活";
+                default: return tag;
+            }
+        }
+
         /// <summary>平台徽标文本，绑定在列表行上。</summary>
         public string PlatformLabel => Platform == "curseforge" ? "CurseForge" : "Modrinth";
     }
@@ -211,7 +324,15 @@ namespace YCL.Minecraft
                     IconUrl = (string)hit["icon_url"],
                     Author = (string)hit["author"],
                     Downloads = (long?)hit["downloads"] ?? 0,
-                    ProjectType = projectType
+                    ProjectType = projectType,
+                    ChineseName = WikiSearch.ChineseNameOf((string)hit["slug"]),
+                    Tags = (hit["categories"] as JArray)?.Select(x => (string)x)
+                        .Where(x => !string.IsNullOrEmpty(x) && !new[] { "fabric", "forge", "neoforge", "quilt", "liteloader", "minecraft" }.Contains(x))
+                        .ToList() ?? new List<string>(),
+                    UpdatedAt = DateTime.TryParse((string)hit["date_modified"], out var updated) ? updated : (DateTime?)null,
+                    GameVersions = (hit["versions"] as JArray)?.Select(x => (string)x).ToList() ?? new List<string>(),
+                    Loaders = (hit["categories"] as JArray)?.Select(x => (string)x)
+                        .Where(x => new[] { "fabric", "forge", "neoforge", "quilt", "liteloader" }.Contains(x)).ToList() ?? new List<string>()
                 });
             }
             // 中文命中的那个项目直接按 slug 取出来置顶（即使英文关键词没搜到它）

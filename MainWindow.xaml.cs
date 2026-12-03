@@ -3696,6 +3696,16 @@ namespace YCL
             if (e.Key == Key.Enter) Search_Click(sender, null);
         }
 
+        private async void ResetSearchFilters_Click(object sender, RoutedEventArgs e)
+        {
+            if (SearchBox != null) SearchBox.Text = "";
+            if (SourcePlatform != null && SourcePlatform.Items.Count > 0) SourcePlatform.SelectedIndex = 0;
+            if (GameVersionFilter != null && GameVersionFilter.Items.Count > 0) GameVersionFilter.SelectedIndex = 0;
+            if (LoaderFilter != null && LoaderFilter.Items.Count > 0) LoaderFilter.SelectedIndex = 0;
+            if (CategoryFilter != null && CategoryFilter.Items.Count > 0) CategoryFilter.SelectedIndex = 0;
+            if (SortType != null && SortType.Items.Count > 0) SortType.SelectedIndex = 0;
+            await RunSearchAsync(false);
+        }
         private async void Search_Click(object sender, RoutedEventArgs e)
         {
             if (CurrentCategoryKey() == "vanilla") return;

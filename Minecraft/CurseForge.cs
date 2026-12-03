@@ -138,7 +138,10 @@ namespace YCL.Minecraft
                     Downloads = (long?)hit["downloadCount"] ?? 0,
                     ProjectType = projectType,
                     Platform = "curseforge",
-                    GameVersions = gameVersions.Select(x => (string)x).Where(x => !string.IsNullOrEmpty(x)).ToList()
+                    GameVersions = gameVersions.Select(x => (string)x).Where(x => !string.IsNullOrEmpty(x)).ToList(),
+                    ChineseName = WikiSearch.ChineseNameOf((string)hit["slug"]),
+                    Tags = (hit["categories"] as JArray)?.OfType<JObject>().Select(c => (string)c["name"]).Where(n => !string.IsNullOrEmpty(n)).ToList() ?? new List<string>(),
+                    UpdatedAt = DateTime.TryParse((string)hit["dateModified"], out var cfUpdated) ? cfUpdated : (DateTime?)null
                 };
                 // 把主文件的加载器信息带入，供筛选/详情展示（从 fileName 或 sortableGameVersions 推断）。
                 project.Loaders = InferLoaders(hit, primary);

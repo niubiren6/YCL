@@ -1,4 +1,4 @@
-﻿<Application x:Class="YCL.App"
+<Application x:Class="YCL.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:YCL">
@@ -802,19 +802,24 @@
                     </Grid>
                 </Border>
                 <StackPanel Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource Ink2}"
-                               TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
-                    <TextBlock Text="{Binding Downloads, StringFormat={}{0:N0}}" FontSize="12" Foreground="{DynamicResource Ink2}" HorizontalAlignment="Right" />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,0">
-                        <TextBlock Text="{Binding Author}" FontSize="11" Foreground="{DynamicResource ShMutedForeground}" TextTrimming="CharacterEllipsis" MaxWidth="120" />
-                        <Border Style="{DynamicResource ScnBadgeSecondary}" Margin="6,0,0,0">
-                            <TextBlock Text="{Binding PlatformLabel}" />
+                    <TextBlock Text="{Binding DisplayTitle}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                        <Border Style="{DynamicResource ScnBadgeSecondary}" Margin="0,0,6,0" VerticalAlignment="Center"
+                                Visibility="{Binding HasTags, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="{Binding TagsText}" FontSize="10.5" />
                         </Border>
+                        <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource Ink2}"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <TextBlock Text="{Binding LoaderText}" FontSize="11" Foreground="{DynamicResource ShMutedForeground}" />
+                        <TextBlock Text="{Binding DownloadsText}" FontSize="11" Foreground="{DynamicResource ShMutedForeground}" Margin="14,0,0,0" />
+                        <TextBlock Text="{Binding UpdatedText}" FontSize="11" Foreground="{DynamicResource ShMutedForeground}" Margin="14,0,0,0" />
                     </StackPanel>
                 </StackPanel>
+                <Border Grid.Column="2" Style="{DynamicResource ScnBadgeSecondary}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding PlatformLabel}" />
+                </Border>
             </Grid>
         </DataTemplate>
 

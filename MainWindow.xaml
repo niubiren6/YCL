@@ -573,13 +573,9 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox x:Name="SearchBox" Width="300" Tag="搜索 Mod、整合包、光影…" ToolTip="搜索关键词；也可直接粘贴 CurseForge 项目 ID（纯数字）定位" KeyDown="SearchBox_KeyDown" />
-                                <Button Grid.Column="1" Content="搜索" Style="{StaticResource PrimaryButton}" Click="Search_Click" Margin="8,0,0,0" HorizontalAlignment="Left" />
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Left" Margin="10,0,0,0">
-                                    <TextBlock Text="来源" Foreground="{DynamicResource Ink2}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                    <ComboBox x:Name="SourcePlatform" Width="132" SelectionChanged="SourcePlatform_SelectionChanged"
-                                              ToolTip="双平台搜索：全部 / 仅 Modrinth / 仅 CurseForge" />
-                                </StackPanel>
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="名称" Foreground="{DynamicResource Ink2}" VerticalAlignment="Center" Margin="0,0,6,0" /><TextBox x:Name="SearchBox" Width="240" Tag="搜索 Mod、整合包、光影…" ToolTip="搜索关键词；也可直接粘贴 CurseForge 项目 ID（纯数字）定位" KeyDown="SearchBox_KeyDown" /></StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0"><Button Content="搜索" Style="{StaticResource PrimaryButton}" Click="Search_Click" /><Button Content="重置条件" Style="{StaticResource GhostButton}" Click="ResetSearchFilters_Click" Margin="8,0,0,0" /></StackPanel>
+                                
                                 <ComboBox x:Name="SortType" Grid.Column="3" Width="146" SelectionChanged="SortType_SelectionChanged" />
                             </Grid>
 
@@ -595,9 +591,9 @@
                                         <TextBlock x:Name="SearchStatus" Text="输入关键词开始搜索" Foreground="{DynamicResource Ink2}"
                                                    FontSize="12.5" Margin="8,4,0,4" />
                                         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="4,0,0,6">
-                                            <ComboBox x:Name="GameVersionFilter" Width="132" SelectionChanged="FilterChanged" />
-                                            <ComboBox x:Name="LoaderFilter" Width="118" Margin="8,0,0,0" SelectionChanged="FilterChanged" />
-                                            <ComboBox x:Name="CategoryFilter" Width="132" Margin="8,0,0,0" SelectionChanged="FilterChanged" />
+                                            <TextBlock Text="来源" Foreground="{DynamicResource Ink2}" VerticalAlignment="Center" Margin="0,0,6,0" /><ComboBox x:Name="SourcePlatform" Width="110" SelectionChanged="SourcePlatform_SelectionChanged" ToolTip="双平台搜索：全部 / 仅 Modrinth / 仅 CurseForge" /><TextBlock Text="版本" Foreground="{DynamicResource Ink2}" VerticalAlignment="Center" Margin="8,0,6,0" /><ComboBox x:Name="GameVersionFilter" Width="112" SelectionChanged="FilterChanged" />
+                                            <TextBlock Text="加载器" Foreground="{DynamicResource Ink2}" VerticalAlignment="Center" Margin="8,0,6,0" /><ComboBox x:Name="LoaderFilter" Width="100" SelectionChanged="FilterChanged" />
+                                            <TextBlock Text="类型" Foreground="{DynamicResource Ink2}" VerticalAlignment="Center" Margin="8,0,6,0" /><ComboBox x:Name="CategoryFilter" Width="108" SelectionChanged="FilterChanged" />
                                         </StackPanel>
                                         <ListBox x:Name="ProjectList" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True" Grid.Row="2" Background="Transparent" BorderThickness="0" IsSynchronizedWithCurrentItem="False"
                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"

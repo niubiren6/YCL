@@ -35,6 +35,23 @@ namespace YCL.Minecraft
             return false;
         }
 
+        /// <summary>按 slug 反查中文名（列表显示「中文名 | 英文名」用）。</summary>
+        public static string ChineseNameOf(string slug)
+        {
+            if (string.IsNullOrWhiteSpace(slug)) return null;
+            var key = slug.Trim();
+            foreach (var entry in All())
+            {
+                if (string.IsNullOrEmpty(entry.Chinese)) continue;
+                if (!string.Equals(entry.Slug, key, StringComparison.OrdinalIgnoreCase)) continue;
+                var name = entry.Chinese;
+                var bracket = name.IndexOf(" (", StringComparison.Ordinal);
+                if (bracket > 0) name = name.Substring(0, bracket);
+                return name.Trim();
+            }
+            return null;
+        }
+
         /// <summary>中文关键词 → 英文搜索词 + slug。找不到返回 false。</summary>
         public static bool TryTranslate(string query, out string slug, out string englishWords, out string matchedChinese)
         {
