@@ -62,14 +62,14 @@ namespace YCL.Minecraft
 
         public static McVersion FromJson(JObject json, string id)
         {
-            var v = new McVersion { Id = id, Type = (string)json["type"] ?? "release" };
-            v.InheritsFrom = (string)json["inheritsFrom"];
+            var v = new McVersion { Id = id, Type = StringToken(json["type"]) ?? "release" };
+            v.InheritsFrom = StringToken(json["inheritsFrom"]);
             v.Json = json;
-            v.MainClass = (string)json["mainClass"];
-            v.AssetsIndex = (string)json["assetIndex"]?["id"] ?? (string)json["assets"];
+            v.MainClass = StringToken(json["mainClass"]);
+            v.AssetsIndex = StringToken(json["assetIndex"]?["id"]) ?? StringToken(json["assets"]);
             v.JavaVersion = (int?)json["javaVersion"]?["majorVersion"] ?? 0;
-            v.JavaComponent = (string)json["javaVersion"]?["component"];
-            v.ReleaseTime = DateTime.TryParse((string)json["releaseTime"], out var rt) ? rt : DateTime.MinValue;
+            v.JavaComponent = StringToken(json["javaVersion"]?["component"]);
+            v.ReleaseTime = DateTime.TryParse(StringToken(json["releaseTime"]), out var rt) ? rt : DateTime.MinValue;
             LoadLibraries(v, json);
             return v;
         }
@@ -358,20 +358,21 @@ namespace YCL.Minecraft
         {
             if (json == null) return null;
 
-            // --fml.mcVersion 参数
+            // --fml.mcVersion 参数（game 数组里既有字符串，也有带 rules 的对象，必须按类型取）
             if (json["arguments"]?["game"] is JArray game)
             {
                 for (var i = 0; i < game.Count - 1; i++)
                 {
-                    if ((string)game[i] == "--fml.mcVersion")
-                        return (string)game[i + 1];
+                    if (!string.Equals(StringToken(game[i]), "--fml.mcVersion", StringComparison.Ordinal)) continue;
+                    var value = StringToken(game[i + 1]);
+                    if (!string.IsNullOrWhiteSpace(value)) return value;
                 }
             }
 
-            var jar = (string)json["jar"];
+            var jar = StringToken(json["jar"]);
             if (!string.IsNullOrWhiteSpace(jar)) return jar;
 
-            var inherits = (string)json["inheritsFrom"];
+            var inherits = StringToken(json["inheritsFrom"]);
             if (!string.IsNullOrWhiteSpace(inherits)) return inherits;
 
             // libraries 里的 net.minecraft:client / forge 版本
@@ -379,13 +380,23 @@ namespace YCL.Minecraft
             {
                 foreach (var item in libs.OfType<JObject>())
                 {
-                    var name = (string)item["name"] ?? "";
+                    var name = StringToken(item["name"]) ?? "";
                     if (name.StartsWith("net.minecraft:client:", StringComparison.OrdinalIgnoreCase))
                         return name.Split(':').Last();
                 }
             }
 
-            return (string)json["id"];
+            return StringToken(json["id"]);
+        }
+
+        /// <summary>JToken 安全转字符串：只有字符串类型的值才返回，对象/数组不会抛异常。</summary>
+        public static string StringToken(JToken token)
+        {
+            if (token == null) return null;
+            if (token.Type == JTokenType.String) return (string)token;
+            if (token.Type == JTokenType.Integer || token.Type == JTokenType.Float || token.Type == JTokenType.Boolean)
+                return token.ToString();
+            return null;
         }
     }
 }

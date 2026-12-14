@@ -146,6 +146,8 @@ namespace YCL.Minecraft
                 ["clientid"] = "",
                 ["auth_xuid"] = "",
                 ["user_properties"] = "{}",
+                ["resolution_width"] = Math.Max(320, Config.Current.WindowWidth).ToString(),
+                ["resolution_height"] = Math.Max(240, Config.Current.WindowHeight).ToString(),
                 ["launcher_name"] = "YCL",
                 ["launcher_version"] = "0.1.0",
                 ["classpath"] = string.Join(";", classPath),
@@ -301,11 +303,23 @@ namespace YCL.Minecraft
                 gameArgs.AddRange(SplitArgs(options.ExtraGameArgs).Select(a => Replace(a, placeholders)));
             if (options?.Demo == true) gameArgs.Add("--demo");
 
-            // 清掉未展开的占位符（例如离线账号的 clientid/xuid），避免把 ${...} 传给游戏
-            gameArgs = gameArgs
-                .Select(a => Regex.Replace(a ?? "", @"\$\{[^}]+\}", ""))
-                .Where(a => !string.IsNullOrEmpty(a))   // 空参数会打乱 MC 的参数解析，必须整项丢掉
-                .ToList();
+            // 清掉未展开的占位符（例如离线账号的 clientid/xuid），避免把 ${...} 传给游戏。
+            // 注意：像 --height ${resolution_height} 这种「选项 + 值」的组合，
+            // 值被清空后必须把前面的 --height 也一起丢掉，否则 MC 会报
+            // OptionMissingRequiredArgumentException: Option height requires an argument。
+            var cleanedArgs = new List<string>();
+            foreach (var raw in gameArgs)
+            {
+                var value = Regex.Replace(raw ?? "", @"\$\{[^}]+\}", "");
+                if (value.Length == 0)
+                {
+                    if (cleanedArgs.Count > 0 && cleanedArgs[cleanedArgs.Count - 1].StartsWith("--", StringComparison.Ordinal))
+                        cleanedArgs.RemoveAt(cleanedArgs.Count - 1);
+                    continue;
+                }
+                cleanedArgs.Add(value);
+            }
+            gameArgs = cleanedArgs;
             // 关键参数重复会让两个都失效（PCL 注释），所以游戏参数也要去重
             gameArgs = DeduplicateArgs(gameArgs, false);
 

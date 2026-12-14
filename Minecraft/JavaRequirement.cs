@@ -179,10 +179,10 @@ namespace YCL.Minecraft
             if (json["arguments"]?["game"] is JArray game)
             {
                 for (var i = 0; i < game.Count - 1; i++)
-                    if (string.Equals((string)game[i], name, StringComparison.OrdinalIgnoreCase))
-                        return (string)game[i + 1];
+                    if (string.Equals(McVersion.StringToken(game[i]), name, StringComparison.OrdinalIgnoreCase))
+                        return McVersion.StringToken(game[i + 1]);
             }
-            var legacy = (string)json["minecraftArguments"];
+            var legacy = McVersion.StringToken(json["minecraftArguments"]);
             if (!string.IsNullOrEmpty(legacy))
             {
                 var m = Regex.Match(legacy, Regex.Escape(name) + @"\s+(\S+)");
@@ -197,7 +197,7 @@ namespace YCL.Minecraft
             {
                 foreach (var item in libs.OfType<JObject>())
                 {
-                    var name = (string)item["name"] ?? "";
+                    var name = McVersion.StringToken(item["name"]) ?? "";
                     if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
                     var parts = name.Split(':');
                     if (parts.Length < 3) continue;
@@ -251,7 +251,7 @@ namespace YCL.Minecraft
             {
                 foreach (var item in libs.OfType<JObject>())
                 {
-                    var name = (string)item["name"] ?? "";
+                    var name = McVersion.StringToken(item["name"]) ?? "";
                     if (name.StartsWith("optifine:", StringComparison.OrdinalIgnoreCase)) return true;
                 }
             }
@@ -262,7 +262,7 @@ namespace YCL.Minecraft
         {
             return json?["libraries"] is JArray libs &&
                    libs.OfType<JObject>().Any(i =>
-                       ((string)i["name"] ?? "").StartsWith("com.mumfrey:liteloader", StringComparison.OrdinalIgnoreCase));
+                       (McVersion.StringToken(i["name"]) ?? "").StartsWith("com.mumfrey:liteloader", StringComparison.OrdinalIgnoreCase));
         }
     }
 }
