@@ -444,6 +444,15 @@ namespace YCL.Core
             => JObject.Parse(await GetStringAsync(url, ct, headers).ConfigureAwait(false));
 
         /// <summary>
+        /// 读取超时：一次 ReadAsync 超过这个时间没有任何数据就判定连接僵死并断开。
+        /// PCL ModNet.vb:1025-1032 用「间隔 &gt; 5s 且速度 &lt; 1K/s」判死，
+        /// 这里放宽到 30s，避免把慢速但正常的源误杀。
+        /// 注意 HttpClient.Timeout 在 ResponseHeadersRead 模式下不覆盖流读取，
+        /// 不加这一层的话服务器挂住会导致下载线程永久卡死。
+        /// </summary>
+        private const int StallTimeoutMs = 30000;
+
+        /// <summary>
         /// 下载单个文件：支持断点续传（.part）与大文件分段并发；镜像失败自动回退官方源。
         /// </summary>
         public static async Task DownloadAsync(string url, string path, string sha1 = null, long size = -1,
@@ -451,7 +460,11 @@ namespace YCL.Core
         {
             if (File.Exists(path) && (size < 0 || new FileInfo(path).Length == size))
             {
-                if (string.IsNullOrEmpty(sha1) || await Task.Run(() => Sha1Of(path), ct).ConfigureAwait(false) == sha1.ToLowerInvariant())
+                var existingLength = new FileInfo(path).Length;
+                // size 与 sha1 都未知时 PCL 同样只检查存在性（FileChecker.Check），
+                // 但 0 字节文件必然是坏文件，不能信任
+                if (existingLength > 0 &&
+                    (string.IsNullOrEmpty(sha1) || await Task.Run(() => Sha1Of(path), ct).ConfigureAwait(false) == sha1.ToLowerInvariant()))
                 {
                     progress?.Report(1);
                     return;
@@ -467,6 +480,10 @@ namespace YCL.Core
             var candidates = new List<string> { Mirror(url) };
             if (candidates[0] != url) candidates.Add(url);
 
+            // 断点续传来源标记：.part 文件跨会话保留，但换源/换版本后同一路径可能对应不同内容，
+            // 续传前必须确认来源一致，否则会把两次下载的字节拼在一起
+            var resumeKey = (url ?? "") + "|" + size;
+
             Exception last = null;
             var rateLimitedCount = 0;
             foreach (var candidate in candidates)
@@ -474,7 +491,7 @@ namespace YCL.Core
             {
                 try
                 {
-                    await DownloadCoreAsync(candidate, path, size, progress, ct).ConfigureAwait(false);
+                    await DownloadCoreAsync(candidate, path, size, resumeKey, progress, ct).ConfigureAwait(false);
 
                     if (!string.IsNullOrEmpty(sha1))
                     {
@@ -529,7 +546,7 @@ namespace YCL.Core
 
 
         private static async Task DownloadCoreAsync(string url, string path, long expectedSize,
-            IProgress<double> progress, CancellationToken ct)
+            string resumeKey, IProgress<double> progress, CancellationToken ct)
         {
             var total = expectedSize;
             if (total <= 0)
@@ -545,12 +562,18 @@ namespace YCL.Core
                 catch { total = -1; }
             }
 
+            // 续传来源校验：.part 是跨会话保留的，但同一路径在不同版本/不同源下可能是不同内容。
+            // 来源标记对不上就清掉残留分段，避免把两次下载的字节拼成一个坏文件。
+            if (!ResumeKeyMatches(path, resumeKey)) TryDeleteParts(path);
+            WriteResumeKey(path, resumeKey);
+
             // 大文件先尝试分段并发（4 段，支持断点）
             if (total >= 4 * 1024 * 1024)
             {
                 try
                 {
                     await SegmentedAsync(url, path, total, progress, ct).ConfigureAwait(false);
+                    DeleteResumeKey(path);
                     return;
                 }
                 catch (OperationCanceledException) { throw; }
@@ -562,6 +585,54 @@ namespace YCL.Core
             }
 
             await SingleAsync(url, path, total > 0 ? total : (long?)null, progress, ct).ConfigureAwait(false);
+            DeleteResumeKey(path);
+        }
+
+        private static string ResumeKeyPath(string path) => path + ".partkey";
+
+        private static bool ResumeKeyMatches(string path, string resumeKey)
+        {
+            try
+            {
+                var keyFile = ResumeKeyPath(path);
+                if (!File.Exists(keyFile)) return false;
+                return string.Equals(File.ReadAllText(keyFile), resumeKey, StringComparison.Ordinal);
+            }
+            catch { return false; }
+        }
+
+        private static void WriteResumeKey(string path, string resumeKey)
+        {
+            try { File.WriteAllText(ResumeKeyPath(path), resumeKey); }
+            catch { /* 写不了就等于没有断点，下次重下即可 */ }
+        }
+
+        private static void DeleteResumeKey(string path)
+        {
+            try { if (File.Exists(ResumeKeyPath(path))) File.Delete(ResumeKeyPath(path)); }
+            catch { }
+        }
+
+        /// <summary>
+        /// 带僵死检测的读取：超过 StallTimeoutMs 没有任何数据就抛超时。
+        /// HttpClient.Timeout 在 ResponseHeadersRead 模式下只覆盖到响应头，
+        /// 服务器挂住后 ReadAsync 会永久等待，必须自己加这一层。
+        /// </summary>
+        private static async Task<int> ReadWithStallGuardAsync(System.IO.Stream source, byte[] buffer,
+            CancellationToken ct)
+        {
+            using (var stall = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                stall.CancelAfter(StallTimeoutMs);
+                try
+                {
+                    return await source.ReadAsync(buffer, 0, buffer.Length, stall.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"下载停滞超过 {StallTimeoutMs / 1000} 秒，已断开连接。");
+                }
+            }
         }
 
         /// <summary>单连接下载，支持从 .part 续传。</summary>
@@ -575,11 +646,18 @@ namespace YCL.Core
                 progress?.Report(1);
                 return;
             }
+            // 残留比目标还大说明来源变了，续传没有意义
+            if (total.HasValue && existing > total.Value)
+            {
+                try { File.Delete(part); } catch { }
+                existing = 0;
+            }
 
             var request = new HttpRequestMessage(HttpMethod.Get, url);
             if (existing > 0) request.Headers.Range = new RangeHeaderValue(existing, null);
             ApplyCdnAuth(request, url);
 
+            long? responseLength = null;
             using (var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
             {
                 if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.PartialContent)
@@ -587,7 +665,13 @@ namespace YCL.Core
                 if (existing > 0 && response.StatusCode == HttpStatusCode.OK) existing = 0; // 忽略 Range，从头开始
 
                 var contentLength = response.Content.Headers.ContentLength;
+                // PCL ModNet.vb:944-946：首线程拿到的大小与校验要求不一致就直接失败，
+                // 不等下完再发现，省掉整段流量
+                if (total.HasValue && existing == 0 && contentLength.HasValue && contentLength.Value != total.Value)
+                    throw new Exception($"文件大小不一致：预期 {total.Value}，服务器返回 {contentLength.Value}");
+
                 var totalSize = contentLength.HasValue ? existing + contentLength.Value : total;
+                responseLength = contentLength;
                 var limiter = SpeedLimiter.Current;
 
                 using (var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
@@ -601,7 +685,7 @@ namespace YCL.Core
                     DownloadMeter.Enter();
                     try
                     {
-                        while ((read = await source.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
+                        while ((read = await ReadWithStallGuardAsync(source, buffer, ct).ConfigureAwait(false)) > 0)
                         {
                             await destination.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
                             done += read;
@@ -614,8 +698,12 @@ namespace YCL.Core
                 }
             }
 
-            if (total.HasValue && new FileInfo(part).Length != total.Value)
-                throw new Exception($"下载不完整：{new FileInfo(part).Length}/{total.Value}");
+            var finalLength = new FileInfo(part).Length;
+            if (total.HasValue && finalLength != total.Value)
+                throw new Exception($"下载不完整：{finalLength}/{total.Value}");
+            // total 未知时也不能静默接受截断：服务器给了 Content-Length 就必须对上
+            if (!total.HasValue && responseLength.HasValue && finalLength != responseLength.Value)
+                throw new Exception($"下载被截断：{finalLength}/{responseLength.Value}");
 
             MoveOverwrite(part, path);
         }
@@ -635,6 +723,7 @@ namespace YCL.Core
                 var start = total * i / segments;
                 var end = total * (i + 1) / segments - 1;
                 var part = path + ".part" + i;
+                var index = i; // for 的循环变量在闭包里是共享的，错误信息要用独立副本
                 parts[i] = part;
 
                 tasks.Add(Task.Run(async () =>
@@ -657,32 +746,59 @@ namespace YCL.Core
                             if (!response.IsSuccessStatusCode) throw new HttpStatusException(response.StatusCode, url);
                             throw new Exception("服务器不支持分段下载");
                         }
+                        // PCL ModNet.vb:964-972：分段返回的长度必须等于「段长 - 已下载」，
+                        // 否则说明源不支持 Range 或返回了错误的区间，续传会拼出坏文件
+                        var expectedLength = length - existing;
+                        var contentLength = response.Content.Headers.ContentLength;
+                        if (contentLength.HasValue && contentLength.Value != expectedLength)
+                            throw new Exception($"分段大小不一致：Range {start + existing}~{end} 预期 {expectedLength}，返回 {contentLength.Value}");
+
                         using (var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                         using (var destination = new FileStream(part, existing > 0 ? FileMode.Append : FileMode.Create,
                                    FileAccess.Write, FileShare.Read, 81920, true))
                         {
                             var buffer = new byte[81920];
+                            long written = existing;
                             int read;
                             if (existing > 0) DownloadMeter.Seed(existing);
                             DownloadMeter.Enter();
                             try
                             {
-                                while ((read = await source.ReadAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false)) > 0)
+                                while ((read = await ReadWithStallGuardAsync(source, buffer, ct).ConfigureAwait(false)) > 0)
                                 {
+                                    // 越界保护：有些源会忽略 Range 的结束位置，多给的字节不能写进去
+                                    if (written + read > length) read = (int)(length - written);
+                                    if (read <= 0) break;
                                     await destination.WriteAsync(buffer, 0, read, ct).ConfigureAwait(false);
+                                    written += read;
                                     var current = Interlocked.Add(ref done, read);
                                     DownloadMeter.Add(read);
                                     progress?.Report(Math.Min(1, (double)current / total));
                                     await limiter.WaitAsync(read, ct).ConfigureAwait(false);
+                                    if (written >= length) break;
                                 }
                             }
                             finally { DownloadMeter.Exit(); }
+
+                            if (written != length)
+                                throw new Exception($"分段 {index} 下载不完整：{written}/{length}");
                         }
                     }
                 }, ct));
             }
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            // 合并前逐段复核长度，避免某段被截断却混进最终文件
+            for (var i = 0; i < segments; i++)
+            {
+                var start = total * i / segments;
+                var end = total * (i + 1) / segments - 1;
+                var expected = end - start + 1;
+                var actual = File.Exists(parts[i]) ? new FileInfo(parts[i]).Length : -1;
+                if (actual != expected)
+                    throw new Exception($"分段 {i} 长度不符：{actual}/{expected}");
+            }
 
             var merged = path + ".part.merged";
             using (var output = new FileStream(merged, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))

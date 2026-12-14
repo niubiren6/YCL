@@ -105,10 +105,11 @@ namespace YCL.Minecraft
                 {
                     var id = Path.GetFileName(dir);
                     if (string.IsNullOrEmpty(id)) continue;
-                    var jsonPath = Path.Combine(dir, id + ".json");
-                    if (!File.Exists(jsonPath)) continue;
+                    // PCL ModMinecraft.vb:1143-1168：跳过空目录与保留名目录
+                    if (IsReservedDirName(id) && !File.Exists(Path.Combine(dir, id + ".json"))) continue;
                     try
                     {
+                        if (Directory.GetFileSystemEntries(dir).Length == 0) continue;
                         var v = LoadInstalled(id);
                         if (v != null) list.Add(v);
                     }
@@ -122,14 +123,34 @@ namespace YCL.Minecraft
             {
                 Log.Error(ex, "扫描本地版本失败");
             }
-            return list.OrderByDescending(v => v.Id).ToList();
+            // PCL 按发布时间排序；读不到发布时间的退回按 id
+            return list
+                .OrderByDescending(v => v.ReleaseTime)
+                .ThenByDescending(v => v.Id, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        private static bool IsReservedDirName(string id)
+        {
+            return id.Equals("cache", StringComparison.OrdinalIgnoreCase)
+                   || id.Equals("BLClient", StringComparison.OrdinalIgnoreCase)
+                   || id.Equals("YCL", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>读取本地版本（会递归合并 inheritsFrom 的父版本）。</summary>
         public static McVersion LoadInstalled(string id)
         {
-            var jsonPath = Paths.Versions + id + "\\" + id + ".json";
-            if (!File.Exists(jsonPath)) return null;
+            var dir = Paths.Versions + id + "\\";
+            var jsonPath = dir + id + ".json";
+            if (!File.Exists(jsonPath))
+            {
+                // PCL ModMinecraft.vb:359-383：目录名与 json 名不一致时，
+                // 找第一个同时含 mainClass + type + id 的 json
+                jsonPath = FindFallbackJson(dir);
+                if (jsonPath == null) return null;
+                Log.Warn($"未找到同名版本 JSON，自动换用 {jsonPath}");
+            }
+
             var json = JObject.Parse(File.ReadAllText(jsonPath));
             json = ResolveInherits(json, id);
             var v = McVersion.FromJson(json, id);
@@ -137,15 +158,68 @@ namespace YCL.Minecraft
             return v;
         }
 
-        private static JObject ResolveInherits(JObject json, string id, int depth = 0)
+        private static string FindFallbackJson(string dir)
         {
-            if (depth > 8) return json;
-            var parentId = (string)json["inheritsFrom"];
-            if (string.IsNullOrEmpty(parentId)) return json;
-            var parentPath = Paths.Versions + parentId + "\\" + parentId + ".json";
-            if (!File.Exists(parentPath)) return json;
-            var parent = ResolveInherits(JObject.Parse(File.ReadAllText(parentPath)), parentId, depth + 1);
-            return McVersion.Merge(parent, json);
+            try
+            {
+                foreach (var candidate in Directory.EnumerateFiles(dir, "*.json"))
+                {
+                    try
+                    {
+                        var obj = JObject.Parse(File.ReadAllText(candidate));
+                        if (obj["mainClass"] == null) continue;
+                        if (obj["type"] == null) continue;
+                        if (obj["id"] == null) continue;
+                        return candidate;
+                    }
+                    catch { /* 不是合法版本 json，跳过 */ }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static JObject ResolveInherits(JObject json, string id)
+        {
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { id };
+            var current = json;
+            var depth = 0;
+
+            while (true)
+            {
+                var parentId = (string)current["inheritsFrom"];
+                if (string.IsNullOrWhiteSpace(parentId)) break;
+
+                // 自引用 / 循环继承（PCL ModMinecraft.vb:459-487）
+                if (!visited.Add(parentId))
+                {
+                    Log.Warn($"版本依赖项出现嵌套或自引用：{id} → {parentId}，已停止继续合并");
+                    break;
+                }
+                if (++depth > 8)
+                {
+                    Log.Warn($"版本 {id} 的继承链超过 8 层，已停止继续合并");
+                    break;
+                }
+
+                var parentPath = Paths.Versions + parentId + "\\" + parentId + ".json";
+                if (!File.Exists(parentPath))
+                {
+                    // PCL 在 Check() 里直接标 Error 并提示「需要安装 X 作为前置版本」
+                    Log.Warn($"版本 {id} 需要前置版本 {parentId}，但它的 JSON 不存在，启动时会缺依赖");
+                    break;
+                }
+
+                JObject parent;
+                try { parent = JObject.Parse(File.ReadAllText(parentPath)); }
+                catch (Exception ex)
+                {
+                    Log.Warn($"前置版本 {parentId} 的 JSON 解析失败：{ex.Message}");
+                    break;
+                }
+                current = McVersion.Merge(parent, current);
+            }
+            return current;
         }
 
         /// <summary>从清单里取某个版本的 json（用于安装）。</summary>

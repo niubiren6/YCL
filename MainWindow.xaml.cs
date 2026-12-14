@@ -342,7 +342,7 @@ namespace YCL
             try
             {
                 // 崩溃分析会读大量日志，放后台线程避免卡住界面
-                var report = await Task.Run(() => CrashAnalyzer.Analyze(version));
+                var report = await Task.Run(() => CrashAnalyzer.Analyze(version, GameWatcher.LastOutput));
                 var tail = await Task.Run(() => ReadGameLogTail(version));
                 _ = Dispatcher.BeginInvoke(new Action(() =>
                 {
@@ -664,15 +664,24 @@ namespace YCL
             LinkNode.SelectedIndex = 0;
             try
             {
-                _linkNodes = await EasyTierService.GetNodesAsync();
+                var nodes = await EasyTierService.GetNodesAsync();
+                // 首项固定为「自动选择」：房主按 PCL 的负载公式挑节点，加入者一律按邀请码里的节点 ID
+                _linkNodes = new List<EasyTierNode>
+                {
+                    new EasyTierNode { NodeId = -1, Name = "自动选择（按负载均衡）", Url = null }
+                };
+                _linkNodes.AddRange(nodes);
                 LinkNode.ItemsSource = _linkNodes.Select(n => n.Display).ToList();
-                LinkNode.SelectedIndex = _linkNodes.Count > 0 ? 0 : -1;
+                LinkNode.SelectedIndex = 0;
             }
             catch (Exception ex)
             {
                 Log.Warn("获取联机节点失败：" + ex.Message);
-                _linkNodes = new List<EasyTierNode>();
-                LinkNode.ItemsSource = new[] { "无可用节点（使用直连）" };
+                _linkNodes = new List<EasyTierNode>
+                {
+                    new EasyTierNode { NodeId = -1, Name = "自动选择（按负载均衡）", Url = null }
+                };
+                LinkNode.ItemsSource = _linkNodes.Select(n => n.Display).ToList();
                 LinkNode.SelectedIndex = 0;
             }
         }
@@ -680,7 +689,10 @@ namespace YCL
         private EasyTierNode SelectedLinkNode()
         {
             var i = LinkNode.SelectedIndex;
-            return i >= 0 && i < _linkNodes.Count ? _linkNodes[i] : null;
+            if (i < 0 || i >= _linkNodes.Count) return null;
+            var node = _linkNodes[i];
+            // 没有地址（自动选择 / 占位项）时返回 null，交给 PCL 的负载均衡逻辑
+            return string.IsNullOrEmpty(node.Url) ? null : node;
         }
 
         private void AppendLinkLog(string text)
@@ -734,15 +746,16 @@ namespace YCL
 
                 LinkStatusChanged(LinkState.Loading, _linkTabCreate ? "正在创建房间…" : "正在加入房间…");
                 var node = SelectedLinkNode();
+                // 加入者一律按邀请码里的发现节点 ID 连接，界面上的节点选择只对房主生效
                 var session = _linkTabCreate
                     ? await EasyTierService.StartHostAsync(invite, node)
-                    : await EasyTierService.StartJoinAsync(invite, node);
+                    : await EasyTierService.StartJoinAsync(invite);
 
                 LinkInviteOut.Text = session.InviteCode;
                 LinkEmptyHint.Visibility = Visibility.Collapsed;
                 LinkInfoPanel.Visibility = Visibility.Visible;
                 LinkStatusChanged(LinkState.Finished,
-                    _linkTabCreate ? $"房间已创建，邀请码：{session.InviteCode}" : "已加入房间，等待连接…");
+                    _linkTabCreate ? $"房间已创建，邀请码：{session.InviteCode}" : $"已加入房间，本机地址：{session.JoinAddress}");
 
                 StartLinkRefresh();
             }
@@ -841,9 +854,9 @@ namespace YCL
                     if (session == null) break;
                     _ = Dispatcher.BeginInvoke(new Action(() =>
                     {
-                        LinkPing.Text = session.PingMs < 0 ? "延迟：—" : $"延迟：{session.PingMs} ms";
-                        LinkPeers.Text = $"连接数：{session.Peers.Count}";
-                        LinkIpOut.Text = session.JoinableIp ?? "";
+                        LinkPing.Text = session.PingMs <= 0 ? "延迟：—" : $"延迟：{session.PingMs} ms";
+                        LinkPeers.Text = $"房间人数：{session.PeopleCount}";
+                        LinkIpOut.Text = session.JoinAddress ?? "（房主本机直接进入局域网房间）";
                     }));
                     await Task.Delay(2000, token).ConfigureAwait(false);
                 }
@@ -857,7 +870,7 @@ namespace YCL
             LinkEmptyHint.Visibility = Visibility.Visible;
             LinkInfoPanel.Visibility = Visibility.Collapsed;
             LinkPing.Text = "延迟：—";
-            LinkPeers.Text = "连接数：0";
+            LinkPeers.Text = "房间人数：0";
         }
 
         private void LinkCopyInvite_Click(object sender, RoutedEventArgs e)
@@ -878,20 +891,16 @@ namespace YCL
                 MsgBox.Info("请先创建或加入房间。", "联机");
                 return;
             }
-            var ip = session.JoinableIp;
-            if (string.IsNullOrEmpty(ip))
-            {
-                MsgBox.Info("还没有获取到联机 IP，请稍候再试。", "联机");
-                return;
-            }
-            // 用联机 IP 覆盖自动进服地址后启动
+            // 加入者走本机端口转发（localhost:ClientPort）；房主本机直接连自己开放的局域网端口
+            var address = session.JoinAddress ?? ("localhost:" + session.GamePort);
+            // 用联机地址覆盖自动进服地址后启动
             var version = _currentVersion;
             if (version == null)
             {
                 MsgBox.Info("请先在启动页选择游戏版本。", "联机");
                 return;
             }
-            var options = new LaunchOptions { ServerIp = ip + ":" + session.GamePort };
+            var options = new LaunchOptions { ServerIp = address };
             ShowPage(PageLaunch);
             await DoLaunchAsync(version, options);
         }
@@ -3259,22 +3268,30 @@ namespace YCL
                     if (still.Count > 0)
                         throw new Exception("补全后仍有文件缺失：" + VersionIntegrity.Describe(still));
                 }
+                var requirement = JavaRequirement.For(version);
                 var java = await Task.Run(() =>
                 {
+                    // 版本级强制指定的 Java 也要过版本范围校验（PCL ModJava.vb:303-335），
+                    // 否则给 1.20.5 指定 Java 8 会直接崩
                     if (Config.Current.InstanceJava.TryGetValue(version.Id, out var customJava) && File.Exists(customJava))
                     {
                         var probe = JavaFinder.Probe(customJava);
-                        if (probe != null) return probe;
+                        if (probe != null)
+                        {
+                            if (probe.Major >= requirement.Min && (requirement.Max <= 0 || probe.Major <= requirement.Max))
+                                return probe;
+                            Log.Warn($"版本 {version.Id} 指定的 Java {probe.Major} 不在要求范围 " +
+                                     $"Java {requirement.Min}~{(requirement.Max > 0 ? requirement.Max.ToString() : "∞")} 内，改用自动选择");
+                        }
                     }
-                    var requirement = JavaRequirement.For(version);
                     return JavaFinder.Best(requirement.Min, requirement.Max);
                 });
 
                 if (java == null)
                 {
                     // 缺 Java 时自动下载 Mojang 运行时（文档 §7.3）
-                    var required = JavaRequirement.For(version).Min;
-                    Log.Warn($"没有找到 Java {required}+，尝试自动下载运行时");
+                    var required = requirement.Min;
+                    Log.Warn($"没有找到 {JavaRequirement.Describe(version)}，尝试自动下载运行时");
                     var javaPath = await JavaRuntime.EnsureAsync(required, new Progress<InstallProgress>(p =>
                     {
                         LaunchSubText.Text = $"{p.Stage} {p.Percent:P0}";
@@ -3283,7 +3300,8 @@ namespace YCL
                 }
 
                 if (java == null)
-                    throw new Exception($"这个版本需要 Java {version.JavaVersion} 或更高版本，自动下载也没有成功。\n请安装对应版本的 JDK，或在设置页指定 java.exe 的路径。");
+                    throw new Exception($"这个版本需要 {JavaRequirement.Describe(version)}，自动下载也没有成功。\n" +
+                                        "请安装对应版本的 JDK，或在设置页指定 java.exe 的路径。");
                 Log.Info("使用 Java：" + java);
 
                 options.CancelToken.ThrowIfCancellationRequested();
@@ -3295,8 +3313,7 @@ namespace YCL
                 }
                 else
                 {
-                    var watcher = new GameWatcher(proc);
-                    proc.Exited += (s, e) => watcher.Dispose();
+                    var watcher = new GameWatcher(proc, version.ReleaseTime);
                     watcher.StatusChanged += text => Dispatcher.BeginInvoke(new Action(() =>
                     {
                         if (!string.IsNullOrEmpty(text)) LaunchSubText.Text = text;

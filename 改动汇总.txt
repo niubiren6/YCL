@@ -1591,3 +1591,130 @@ MainWindow.xaml.cs
     目标机器需有 .NET Framework 4.8（Win10 1903+ / Win11 自带）。
     若确需真单文件，需要把依赖嵌入 exe 并改运行时加载逻辑
     （AssemblyResolve + 运行时释放原生 DLL + 图片改资源读取），属于另一轮改动。
+
+================================================================================
+§47 对照 PCL 源码重写联机模块（EasyTierService）
+================================================================================
+
+[背景]
+  用户要求：对照 E:/daima/XCL/PCL 的 PCL 源码，逻辑不一致处按 PCL 重写。
+  本轮完成最后一块：联机（账号部分已在 §40 完成）。
+  对照源：PCL\Plain Craft Launcher 2\Pages\PageLink\PageLinkMain.xaml.vb
+         （GetTargetPeers 607-694 / InitLaunch 484-599 / Peer 类 814-896 /
+           RefreshPeer 913-943 / GetTargetPeer 963-970 / Update 1019-1105）
+  以及 PCL 官方 Wiki「简洁联机标记约定」（邀请码格式的权威定义）。
+
+[原实现的问题]
+  1. 邀请码格式与 PCL 不兼容：YCL 生成 17 位「P1F40-A7K2M-Q9W3R」，
+     缺版本段与发现节点段，PCL 无法解析；PCL 的 23 位码 YCL 也解析不了。
+  2. 节点列表恒为空：`json["data"] as JArray` —— 实际 API 返回
+     `data.items`（data 是对象），转型恒为 null，永远走内置回退节点。
+  3. 字段名错：用了 `url` / `health`，实际是 `address` / `health_percentage_24h`。
+  4. 过滤逻辑错：直接丢弃 0 负载节点；未要求 tags 同时含「国内」和「MC中继」。
+  5. 排序错：`OrderByDescending(Health - Usage)`，与 PCL 的负载公式无关。
+  6. 加入者只连 1 个节点，没有中继节点，打洞成功率低。
+  7. 端口转发目标错：`tcp://0.0.0.0:{p}` 缺少 `/10.114.114.114:{port}` 目标段，
+     且绑 0.0.0.0 会把端口暴露到整个局域网。
+  8. peer 解析用文本正则，脆且错；PCL 用 `-o json` 的 JSON。
+  9. 房主判定用文本里的 "server" 字样；PCL 只认 `ipv4 == 10.114.114.114`。
+  10. 启动后立刻返回「已加入房间」，没有等待连接，也没有失败原因判定。
+
+[重写内容]
+  A. 邀请码（PCL 约定 v2）
+     - 格式 P◇◇◇◇-△△△△△-△△△△△-◎◎☆☆☆（23 位）：
+       端口 4 位十六进制 / 网络名随机段 5 位 / 网络密码 5 位 /
+       版本 2 位（当前 02）+ 发现节点 ID 3 位十六进制。
+     - 生成：FormatInviteCode(invite, hasCustomNodes)，
+       自定义节点时节点段固定为 000。
+     - 解析：FixCodeFormat（Between【】/[] 提取 → 转大写 → O→0、I→1 →
+       v1 格式补 -0105E）+ ValidateCodeFormat（HMCL 的 U/ 前缀、
+       PCL CE 的 10 位码、更高版本号分别给出提示）。
+     - NodeId 语义对齐 PCL 的 DiscoverNodeID：
+       -1 房主自动负载均衡 / -2 必须自定义节点 / 0 用回退节点 / >0 按 ID 选。
+     - 与 PCL 完全互通：PCL 的码 YCL 能进，YCL 的码 PCL 能进。
+
+  B. 节点选取（GetTargetPeers）
+     - API 改 https://uptime.easytier.cn/api/nodes?page=1&per_page=1000，
+       失败回退 CDN https://easytier.meloong.com/?page=1&per_page=1000
+       （回退时负载数据可能过期，改为随机排序）。
+     - 解析 data.items；字段 address / usage_percentage /
+       health_percentage_24h / allow_relay / tags / is_active / is_approved。
+     - 过滤：非 active 或非 approved 丢弃；回退发现节点不主动选；
+       黑名单丢弃；0 负载节点只有 1% 概率被选中；
+       tags 必须同时含「国内」和「MC中继」；指定 ID 的节点跳过全部筛选（ForcedPass）。
+     - 负载公式 Load = usage_percentage × (110 - health_percentage_24h)，升序。
+     - 房主选第一个 allow_relay == false 的节点；加入者按邀请码 ID 选，
+       找不到则抛「房间已过期」（不回退）。
+     - 加入者额外连 3 个 allow_relay 中继节点；房主只连发现节点。
+     - 内置常量取自 PCL 官方 ServerConfig：黑名单 udp://43.139.42.188:11010、
+       回退发现节点 tcp://183.250.239.213:11010（ID 226）、中继数 3。
+
+  C. 进程参数
+     - 基础参数取官方 ServerConfig 的 Link.Argument：
+       --enable-kcp-proxy --use-smoltcp --encryption-algorithm=chacha20
+       --no-tun --compression=zstd --multi-thread
+       （--no-tun 免管理员权限、不建虚拟网卡）。
+     - --listeners / --rpc-portal / --private-mode true / --hostname=Server-|Client- + 6 位稳定哈希。
+     - 房主：-i 10.114.114.114 + 白名单只放行游戏端口。
+     - 加入者：-d + 白名单全关 + 4 条端口转发
+       （IPv6 回环 + IPv4 回环 × tcp/udp），目标 10.114.114.114:游戏端口。
+     - 端口分配改 FindFreePorts(5, 游戏端口)：找连续 5 个未占用端口
+       （--listeners 会占用当前、+1、+2 三个端口）。
+
+  D. peer 解析（CLI JSON）
+     - easytier-cli.exe -o json -p 127.0.0.1:{RpcPort} peer。
+     - 类别判定与 PCL 完全一致：cost == "Local" → Self（过滤掉并记录自己的 NAT）；
+       hostname 以 Client 开头 → Client；ipv4 == 10.114.114.114 → Server；其余 Misc。
+     - Relay = cost 含 relay；Ping = lat_ms；输出不含 lat_ms 视为 CLI 调用失败。
+     - 目标节点：房主取所有 Ping>0 中最低；加入者取 Server 且 Ping>0 中最低。
+     - 房间人数 = 非 Misc 的 peer 数 + 1。
+
+  E. 等待连接与失败判定
+     - WaitForConnectionAsync 循环（每 500ms）：进程退出 → 「无法启动联机模块」；
+       CLI 无返回 / 0 节点 / 有节点但无房主 → 三档进度；
+       进度停滞 30 秒按三种原因分别报错。
+     - 加入者额外等最多 5 秒「连接优化」（目标非中继且 Ping < 100）。
+     - 加载阶段不做断线判定（session.Connected 标志），避免把「还没连上」误判成「已断开」。
+     - 启动失败时清理进程但不触发状态事件，保留真正的失败原因。
+     - 已连接后：进程崩溃 / peer 列表空 / 加入者找不到房主 → 分别报错并停止。
+     - CLI 连续失败 4 次 → 断开。
+
+  F. 其它
+     - UDP 广播改为只在加入者侧发（房主本机已有自己的局域网房间），
+       端口用映射后的 ClientPort。
+     - Stop() 额外清理残留的 easytier-core / easytier-cli 进程。
+     - 联机地址语义改为 host:port（加入者 localhost:ClientPort），
+       「用此地址启动游戏」不再自行拼端口。
+
+[界面适配]
+  - MainWindow.xaml.cs：
+    · 节点下拉框首项固定为「自动选择（按负载均衡）」，SelectedLinkNode 对
+      无地址项返回 null，交给 PCL 的负载均衡逻辑。
+    · StartJoinAsync 去掉节点参数：加入者一律按邀请码里的节点 ID 连接。
+    · 「连接数」改为「房间人数」（PeopleCount），延迟用 <= 0 判不可用。
+    · LinkLaunchGame_Click 直接用 session.JoinAddress（已含端口）。
+  - MainWindow.xaml：
+    · 节点标题改「发现节点（仅创建房间时生效）」并说明加入者无需手动选择。
+    · 邀请码输入框 ToolTip 改 23 位示例 P1F40-A7K2M-Q9W3R-0205E。
+    · 「联机 IP」改「联机地址」，按钮改「用此地址启动游戏」。
+
+[验证]
+  - Release 编译 0 错 0 警。
+  - 临时工程跑 9 组断言全部通过（验证后已删除）：
+    · 邀请码 37 条：Wiki 示例 P0ABB-017LK-S1DZ1-0205E → 端口 2747 / 节点 94；
+      小写 + O/I 修正；从完整消息文本中提取；v1 旧格式补 -0105E；
+      自定义节点 000 → -2；末尾附加信息被忽略；HMCL / PCL CE / 更高版本被拒；
+      生成码 23 位且往返一致；端口越界报错。
+    · 节点解析 11 条：只保留国内+MC中继；负载升序；负载公式 20×(110-100)=200、
+      50×(110-90)=1000；回退发现节点与黑名单被排除；ForcedPass 命中指定节点；
+      data 为数组 / 无 data 时返回空（测试暴露了原实现的崩溃点，已修）。
+    · CLI peer 解析 13 条：自己被过滤并记录 NAT；Client / Server / Misc 判定；
+      relay 判定；lat_ms 解析；加入者目标为房主；房主取最低 Ping；房间人数。
+  - 冒烟：launch / link / settings 三页启动正常，日志 0 条 [E]；
+    节点 API 不可达时正确走「源站 → CDN → 内置回退节点」链路。
+  - 说明：沙箱内无法直连 uptime.easytier.cn，节点选取的真实联网行为
+    只验证了回退链路；PCL 官方的 data.items 结构与字段名已按源码与
+    官方 Wiki 核对。
+
+[遗留]
+  - 单文件 exe（用户上一轮提出、中途改提本任务）仍只有调研结论，未实施。

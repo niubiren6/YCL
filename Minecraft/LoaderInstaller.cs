@@ -38,7 +38,9 @@ namespace YCL.Minecraft
                 $"https://meta.quiltmc.org/v3/versions/loader/{mcVersion}/{loaderVersion}/profile/json",
                 "Quilt", "https://maven.quiltmc.org/repository/release/", progress, ct);
 
-        /// <summary>下载「加载器 profile json → 逐库下载」这类同构安装流程（Fabric / Quilt 共用）。</summary>
+        /// <summary>
+        /// 下载「加载器 profile json → 逐库下载」这类同构安装流程（Fabric / Quilt 共用）。
+        /// </summary>
         private static async Task<string> InstallProfileAsync(string profileUrl, string label, string defaultMaven,
             IProgress<InstallProgress> progress, CancellationToken ct)
         {
@@ -48,19 +50,14 @@ namespace YCL.Minecraft
             var id = (string)json["id"];
             if (string.IsNullOrEmpty(id)) throw new Exception($"{label} 返回的配置缺少版本 ID。");
 
+            // profile json 普遍带 inheritsFrom，父版本缺失时装完也启动不了
+            await EnsureVanillaAsync((string)json["inheritsFrom"], progress, ct).ConfigureAwait(false);
+
             var dir = Paths.Versions + id + "\\";
             Directory.CreateDirectory(dir);
             File.WriteAllText(dir + id + ".json", json.ToString());
 
-            var files = new List<(string, string, string, long)>();
-            foreach (var lib in (json["libraries"] as JArray ?? new JArray()).OfType<JObject>())
-            {
-                var name = (string)lib["name"];
-                var path = McVersion.MavenToPath(name);
-                if (string.IsNullOrEmpty(path)) continue;
-                var baseUrl = ((string)lib["url"] ?? defaultMaven).TrimEnd('/');
-                files.Add((baseUrl + "/" + path, Paths.Libraries + path.Replace('/', '\\'), null, -1));
-            }
+            var files = CollectLibraryFiles(json, id, defaultMaven);
             progress?.Report(new InstallProgress { Stage = $"下载 {label} 依赖", Percent = 0.2, Detail = $"{files.Count} 个文件" });
             await Downloader.DownloadManyAsync(files, 8,
                 new Progress<double>(p => progress?.Report(new InstallProgress { Stage = $"下载 {label} 依赖", Percent = 0.2 + p * 0.8 })), ct)
@@ -69,6 +66,99 @@ namespace YCL.Minecraft
             Log.Info($"{label} 安装完成：{id}");
             return id;
         }
+
+        /// <summary>
+        /// 从 profile json 收集库文件。走 McVersion 的解析，rules / natives / 根 url 兜底
+        /// 与启动时完全一致；原来手写遍历会漏掉带 rules 的库、也拿不到 natives。
+        /// </summary>
+        private static List<(string, string, string, long)> CollectLibraryFiles(JObject json, string id, string defaultMaven)
+        {
+            const string officialMaven = "https://libraries.minecraft.net/";
+
+            // 记下每条库在 json 里显式写的根 url，用来区分「真给了地址」和「McVersion 兜底成官方源」
+            var rootUrls = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var lib in (json["libraries"] as JArray ?? new JArray()).OfType<JObject>())
+            {
+                var name = (string)lib["name"];
+                if (!string.IsNullOrEmpty(name)) rootUrls[name] = (string)lib["url"];
+            }
+
+            var version = McVersion.FromJson(json, id);
+            var files = new List<(string, string, string, long)>();
+            foreach (var lib in version.Libraries)
+            {
+                if (string.IsNullOrEmpty(lib.Path)) continue;
+                var url = lib.Url;
+                rootUrls.TryGetValue(lib.Name ?? "", out var rootUrl);
+
+                // 加载器的库大多托管在自己的 maven 上，json 里没写 url 时不能用官方源
+                if (string.IsNullOrEmpty(url) ||
+                    (string.IsNullOrEmpty(rootUrl) && url.StartsWith(officialMaven, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var baseUrl = (string.IsNullOrEmpty(rootUrl) ? defaultMaven : rootUrl).TrimEnd('/');
+                    url = baseUrl + "/" + lib.Path;
+                }
+                files.Add((url, Paths.Libraries + lib.Path.Replace('/', '\\'), lib.Sha1, lib.Size));
+            }
+            return files
+                .GroupBy(f => f.Item2, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .ToList();
+        }
+
+        /// <summary>加载器依赖的原版：缺原版先装好，否则装完也启动不了。</summary>
+        private static async Task EnsureVanillaAsync(string mc, IProgress<InstallProgress> progress, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(mc)) return;
+            var dir = Paths.Versions + mc + "\\";
+            if (File.Exists(dir + mc + ".json") && File.Exists(dir + mc + ".jar")) return;
+            progress?.Report(new InstallProgress { Stage = "安装原版 " + mc, Percent = 0 });
+            Log.Info($"加载器依赖原版 {mc}，先安装它");
+            await Installer.InstallAsync(mc, progress, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// 为 Minecraft 目录预写 launcher_profiles.json（PCL ModMinecraft.vb:146-168）。
+        /// Forge / NeoForge 的官方安装器会读写这个文件，缺失时部分版本会直接报错退出。
+        /// </summary>
+        private static void EnsureLauncherProfilesJson()
+        {
+            try
+            {
+                var path = Paths.McDir + "launcher_profiles.json";
+                if (File.Exists(path)) return;
+                Directory.CreateDirectory(Paths.McDir);
+                var now = DateTime.Now;
+                var json = "{\n" +
+                           "    \"profiles\": {\n" +
+                           "        \"YCL\": {\n" +
+                           "            \"icon\": \"Grass\",\n" +
+                           "            \"name\": \"YCL\",\n" +
+                           "            \"lastVersionId\": \"latest-release\",\n" +
+                           "            \"type\": \"latest-release\",\n" +
+                           "            \"lastUsed\": \"" + now.ToString("yyyy-MM-dd") + "T" + now.ToString("HH:mm:ss") + ".0000Z\"\n" +
+                           "        }\n" +
+                           "    },\n" +
+                           "    \"selectedProfile\": \"YCL\",\n" +
+                           "    \"clientToken\": \"23323323323323323323323323323333\"\n" +
+                           "}";
+                File.WriteAllText(path, json, System.Text.Encoding.GetEncoding("GB18030"));
+                Log.Info("已创建 launcher_profiles.json：" + path);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("创建 launcher_profiles.json 失败（安装器可能报错）：" + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Java 9+ 运行旧安装器需要显式开放模块（PCL ModDownloadLib.vb:378、942）。
+        /// 不加的话 Forge / OptiFine 安装器会在访问 bootstraplauncher 时抛 IllegalAccessError。
+        /// </summary>
+        private static string ModuleExportsPrefix(JavaInfo java)
+            => java != null && java.Major >= 9
+                ? "--add-exports cpw.mods.bootstraplauncher/cpw.mods.bootstraplauncher=ALL-UNNAMED "
+                : "";
 
         // ---------- Fabric ----------
 
@@ -81,37 +171,11 @@ namespace YCL.Minecraft
                       .ToList();
         }
 
-        public static async Task<string> InstallFabricAsync(string mcVersion, string loaderVersion,
+        public static Task<string> InstallFabricAsync(string mcVersion, string loaderVersion,
             IProgress<InstallProgress> progress = null, CancellationToken ct = default)
-        {
-            progress?.Report(new InstallProgress { Stage = "获取 Fabric 配置", Percent = 0 });
-            var text = await Downloader.GetStringAsync(
-                $"https://meta.fabricmc.net/v2/versions/loader/{mcVersion}/{loaderVersion}/profile/json", ct).ConfigureAwait(false);
-            var json = JObject.Parse(text);
-            var id = (string)json["id"];
-            if (string.IsNullOrEmpty(id)) throw new Exception("Fabric 返回的配置缺少版本 ID。");
-
-            var dir = Paths.Versions + id + "\\";
-            Directory.CreateDirectory(dir);
-            File.WriteAllText(dir + id + ".json", json.ToString());
-
-            var files = new List<(string, string, string, long)>();
-            foreach (var lib in (json["libraries"] as JArray ?? new JArray()).OfType<JObject>())
-            {
-                var name = (string)lib["name"];
-                var path = McVersion.MavenToPath(name);
-                if (string.IsNullOrEmpty(path)) continue;
-                var baseUrl = ((string)lib["url"] ?? "https://maven.fabricmc.net/").TrimEnd('/');
-                files.Add((baseUrl + "/" + path, Paths.Libraries + path.Replace('/', '\\'), null, -1));
-            }
-            progress?.Report(new InstallProgress { Stage = "下载 Fabric 依赖", Percent = 0.2, Detail = $"{files.Count} 个文件" });
-            await Downloader.DownloadManyAsync(files, 8,
-                new Progress<double>(p => progress?.Report(new InstallProgress { Stage = "下载 Fabric 依赖", Percent = 0.2 + p * 0.8 })), ct)
-                .ConfigureAwait(false);
-            progress?.Report(new InstallProgress { Stage = "安装完成", Percent = 1, Detail = id });
-            Log.Info("Fabric 安装完成：" + id);
-            return id;
-        }
+            => InstallProfileAsync(
+                $"https://meta.fabricmc.net/v2/versions/loader/{mcVersion}/{loaderVersion}/profile/json",
+                "Fabric", "https://maven.fabricmc.net/", progress, ct);
 
         // ---------- Forge ----------
 
@@ -152,9 +216,13 @@ namespace YCL.Minecraft
                 new Progress<double>(p => progress?.Report(new InstallProgress { Stage = "下载 Forge 安装器", Percent = 0.02 + p * 0.18 })), ct)
                 .ConfigureAwait(false);
 
+            // 安装器会读写 launcher_profiles.json，缺失时部分版本直接报错退出
+            EnsureLauncherProfilesJson();
+            await EnsureVanillaAsync(mcVersion, progress, ct).ConfigureAwait(false);
+
             progress?.Report(new InstallProgress { Stage = "运行 Forge 安装器", Percent = 0.2 });
             var before = InstalledIds();
-            await RunInstallerAsync(java.Path, jar, $"--installClient \"{Paths.McDir.TrimEnd('\\')}\"",
+            await RunInstallerAsync(java, jar, $"--installClient \"{Paths.McDir.TrimEnd('\\')}\"",
                 10 * 60 * 1000, ct).ConfigureAwait(false);
 
             var after = InstalledIds();
@@ -221,9 +289,12 @@ namespace YCL.Minecraft
                 new Progress<double>(p => progress?.Report(new InstallProgress { Stage = "下载 NeoForge 安装器", Percent = 0.02 + p * 0.18 })), ct)
                 .ConfigureAwait(false);
 
+            EnsureLauncherProfilesJson();
+            await EnsureVanillaAsync(mcVersion, progress, ct).ConfigureAwait(false);
+
             progress?.Report(new InstallProgress { Stage = "运行 NeoForge 安装器", Percent = 0.2 });
             var before = InstalledIds();
-            await RunInstallerAsync(java.Path, jar, $"--installClient \"{Paths.McDir.TrimEnd('\\')}\"",
+            await RunInstallerAsync(java, jar, $"--installClient \"{Paths.McDir.TrimEnd('\\')}\"",
                 10 * 60 * 1000, ct).ConfigureAwait(false);
 
             var created = InstalledIds().Except(before, StringComparer.OrdinalIgnoreCase).ToList();
@@ -239,15 +310,21 @@ namespace YCL.Minecraft
 
         // ---------- OptiFine ----------
 
-        /// <summary>用本地下载好的 OptiFine 安装包安装（官方安装器带界面，无法静默）。</summary>
+        /// <summary>
+        /// 用本地下载好的 OptiFine 安装包安装。
+        /// PCL ModDownloadLib.vb:376：OptiFine 的 jar 没有可用的 Main-Class 清单，
+        /// 必须用 -cp 指定主类 optifine.Installer，直接 -jar 会报「no main manifest attribute」。
+        /// </summary>
         public static async Task<string> InstallOptiFineAsync(string installerJar, JavaInfo java,
             IProgress<InstallProgress> progress = null, CancellationToken ct = default)
         {
             if (!File.Exists(installerJar)) throw new Exception("找不到 OptiFine 安装包：" + installerJar);
             if (java == null) throw new Exception("安装 OptiFine 需要 Java。");
+            EnsureLauncherProfilesJson();
             progress?.Report(new InstallProgress { Stage = "运行 OptiFine 安装器", Percent = 0.2 });
             var before = InstalledIds();
-            await RunInstallerAsync(java.Path, installerJar, "", 15 * 60 * 1000, ct).ConfigureAwait(false);
+            await RunInstallerAsync(java, installerJar, "", 15 * 60 * 1000, ct, "optifine.Installer")
+                .ConfigureAwait(false);
             var after = InstalledIds();
             var newId = after.Except(before, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
             if (newId == null) throw new Exception("OptiFine 安装器没有生成新版本，可能你在安装器里取消了。");
@@ -267,9 +344,19 @@ namespace YCL.Minecraft
             catch { return new List<string>(); }
         }
 
-        private static async Task RunInstallerAsync(string javaPath, string jar, string args, int timeoutMs, CancellationToken ct)
+        /// <summary>
+        /// 运行安装器。mainClass 非空时用 -cp + 主类（OptiFine），否则用 -jar（Forge / NeoForge）。
+        /// Java 9+ 统一补 --add-exports（PCL ModDownloadLib.vb:378、942）。
+        /// </summary>
+        private static async Task RunInstallerAsync(JavaInfo java, string jar, string args, int timeoutMs,
+            CancellationToken ct, string mainClass = null)
         {
-            var psi = new ProcessStartInfo(javaPath, $"-jar \"{jar}\" {args}".Trim())
+            var prefix = ModuleExportsPrefix(java);
+            var launch = string.IsNullOrEmpty(mainClass)
+                ? $"-jar \"{jar}\" {args}"
+                : $"-Duser.home=\"{Paths.McDir.TrimEnd('\\')}\" -cp \"{jar}\" {mainClass} {args}";
+
+            var psi = new ProcessStartInfo(java.Path, (prefix + launch).Trim())
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -279,6 +366,10 @@ namespace YCL.Minecraft
                 StandardOutputEncoding = System.Text.Encoding.UTF8,
                 StandardErrorEncoding = System.Text.Encoding.UTF8
             };
+            // PCL ModDownloadLib.vb:390-394：安装器按 APPDATA 定位 .minecraft，
+            // 指向系统目录会让它把文件装到别处去
+            psi.EnvironmentVariables["APPDATA"] = Paths.McDir.TrimEnd('\\');
+
             var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
             proc.OutputDataReceived += (s, e) => { if (e.Data != null) Log.Info("[Installer] " + e.Data); };
             proc.ErrorDataReceived += (s, e) => { if (e.Data != null) Log.Warn("[Installer] " + e.Data); };

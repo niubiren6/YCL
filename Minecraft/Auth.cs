@@ -149,7 +149,7 @@ namespace YCL.Minecraft
             }
         }
 
-        /// <summary>完整走一遍：MS token → XBL → XSTS → Minecraft token → 玩家资料。</summary>
+        /// <summary>完整走一遍：MS token → XBL → XSTS → Minecraft token → 权益校验 → 玩家资料。</summary>
         public static async Task<Account> CompleteMicrosoftLoginAsync(string clientId, string msAccessToken,
             string msRefreshToken, CancellationToken ct = default)
         {
@@ -161,6 +161,11 @@ namespace YCL.Minecraft
 
             Log.Info("微软登录：获取 Minecraft 令牌");
             var (mcToken, expiresIn) = await MinecraftLoginAsync(xsts, uhs, ct).ConfigureAwait(false);
+
+            // PCL ModLaunch.vb:1064-1082：没有 entitlements 就说明没买正版或 XGP 到期。
+            // 不校验的话会在启动时才被服务器踢掉，用户完全看不出原因。
+            Log.Info("微软登录：校验游戏所有权");
+            await CheckEntitlementsAsync(mcToken, ct).ConfigureAwait(false);
 
             Log.Info("微软登录：读取玩家资料");
             var (uuid, name) = await GetProfileAsync(mcToken, ct).ConfigureAwait(false);
@@ -174,6 +179,40 @@ namespace YCL.Minecraft
                 RefreshToken = msRefreshToken,
                 ExpiresAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + expiresIn - 3600
             };
+        }
+
+        /// <summary>
+        /// PCL ModLaunch.vb:1064-1082（步骤 5/6）：验证账号是否持有 Minecraft。
+        /// 这一步同时会刷新 Xbox Game Pass 权益，所以不能省。
+        /// </summary>
+        private static async Task CheckEntitlementsAsync(string mcToken, CancellationToken ct)
+        {
+            using (var req = new HttpRequestMessage(HttpMethod.Get,
+                       "https://api.minecraftservices.com/entitlements/mcstore"))
+            {
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", mcToken);
+                using (var resp = await Http.SendAsync(req, ct).ConfigureAwait(false))
+                {
+                    var text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        // 权益接口偶发失败不该拦住已经登录成功的用户，只记日志
+                        Log.Warn($"校验游戏所有权失败（{(int)resp.StatusCode}），已跳过：{ErrorText(text)}");
+                        return;
+                    }
+                    JObject json;
+                    try { json = JObject.Parse(text); }
+                    catch (Exception ex)
+                    {
+                        Log.Warn("解析所有权信息失败，已跳过：" + ex.Message);
+                        return;
+                    }
+                    var items = json["items"] as JArray;
+                    if (items == null || items.Count == 0)
+                        throw new Exception("这个微软账号没有购买正版 Minecraft，或者 Xbox Game Pass 已到期。\n" +
+                                            "购买地址：https://www.xbox.com/zh-cn/games/store/minecraft-java-bedrock-edition-for-pc/9nxp44l49shj");
+                }
+            }
         }
 
         private static async Task<string> XboxLiveAuthenticateAsync(string msAccessToken, CancellationToken ct)
@@ -213,15 +252,19 @@ namespace YCL.Minecraft
             }
             catch (Exception ex)
             {
+                // PCL ModLaunch.vb:988-1016：XSTS 的 XErr 码要翻译成可操作的中文
                 var xerr = ex.Data["XErr"] as string;
                 switch (xerr)
                 {
+                    case "2148916227":
+                        throw new Exception("这个微软账号已被封禁，无法登录。");
                     case "2148916233":
-                        throw new Exception("这个微软账号还没有 Xbox 档案。\n请先到 https://www.xbox.com 登录一次并创建档案，然后再试。");
+                        throw new Exception("这个微软账号还没有 Xbox 档案。\n请先到 https://signup.live.com/signup 注册 Xbox 账户，然后再试。");
                     case "2148916235":
-                        throw new Exception("当前网络的地区受 Xbox Live 限制，无法登录。");
+                        throw new Exception("当前网络所在的国家或地区无法登录微软账号。\n请使用加速器或 VPN 更换节点后再试。");
                     case "2148916238":
-                        throw new Exception("这是未成年账号，需要家长在微软家庭组里批准后才能使用。");
+                        throw new Exception("这是未成年账号，需要先到 https://account.live.com/editprof.aspx 把出生日期改到 18 岁以上。\n" +
+                                            "修改后等待一分钟再回来登录。");
                     default:
                         throw;
                 }
@@ -236,11 +279,21 @@ namespace YCL.Minecraft
                 var json = await PostJsonAsync("https://api.minecraftservices.com/authentication/login_with_xbox", body, ct).ConfigureAwait(false);
                 return ((string)json["access_token"], (int?)json["expires_in"] ?? 86400);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex.Data["Status"] is int status)
             {
+                // PCL ModLaunch.vb:1033-1056：按状态码给出可操作的原因，而不是把原始 JSON 抛给用户
+                if (status == 429)
+                    throw new Exception("登录尝试太过频繁，请等待几分钟后再试。", ex);
                 if (ex.Message.IndexOf("Invalid app registration", StringComparison.OrdinalIgnoreCase) >= 0)
                     throw new Exception("这个 Azure 应用还没有获得 Minecraft API 的访问许可。\n" +
-                                        "新应用需要在 https://aka.ms/mce-reviewappid 提交申请，审核通过后才能登录。");
+                                        "新应用需要在 https://aka.ms/mce-reviewappid 提交申请，审核通过后才能登录。\n" +
+                                        "审核期间可以先用「离线」登录，功能不受影响。", ex);
+                if (ex.Message.IndexOf("ACCOUNT_SUSPENDED", StringComparison.OrdinalIgnoreCase) >= 0)
+                    throw new Exception("这个微软账号似乎已被封禁，无法登录。", ex);
+                if (status == 403)
+                    throw new Exception("当前 IP 的登录尝试异常。\n如果你使用了 VPN 或加速器，请关掉或更换节点后再试。", ex);
+                if (status == 503)
+                    throw new Exception("Mojang 服务器出现问题，请稍后再试。你的网络和启动器都是正常的。", ex);
                 throw;
             }
         }
@@ -254,7 +307,15 @@ namespace YCL.Minecraft
                 {
                     var text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                     if (!resp.IsSuccessStatusCode)
+                    {
+                        // PCL ModLaunch.vb:1096-1105：404 表示账号有正版但还没建玩家档案
+                        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+                            throw new Exception("这个账号还没有创建 Minecraft 玩家档案。\n" +
+                                                "请先到 https://www.minecraft.net/zh-hans/msaprofile/mygames/editprofile 创建档案，然后重新登录。");
+                        if ((int)resp.StatusCode == 429)
+                            throw new Exception("登录尝试太过频繁，请等待几分钟后再试。");
                         throw new Exception("读取玩家资料失败：" + ErrorText(text));
+                    }
                     var json = JObject.Parse(text);
                     return ((string)json["id"], (string)json["name"]);
                 }
@@ -272,6 +333,7 @@ namespace YCL.Minecraft
                     JObject err = null;
                     try { err = JObject.Parse(text); } catch { }
                     var ex = new Exception("请求失败（" + (int)resp.StatusCode + "）：" + text);
+                    ex.Data["Status"] = (int)resp.StatusCode;
                     if (err?["XErr"] != null) ex.Data["XErr"] = (string)err["XErr"];
                     throw ex;
                 }

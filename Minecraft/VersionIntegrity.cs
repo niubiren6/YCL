@@ -52,7 +52,8 @@ namespace YCL.Minecraft
             }
 
             var client = json["downloads"]?["client"];
-            CheckFile(missing, "客户端 jar " + version.Id, Path.Combine(folder, version.Id + ".jar"),
+            // 主 jar 可能是父版本的（Fabric / Quilt / 老 Forge），也可能由 json 的 jar 字段指定
+            CheckFile(missing, "客户端 jar " + version.Id, version.ResolvedJarPath,
                 (string)client?["sha1"], (long?)client?["size"] ?? -1, client != null);
 
             if (deep)
@@ -79,11 +80,12 @@ namespace YCL.Minecraft
                         if (index == null) missing.Add("资源索引损坏 " + indexId);
                         else
                         {
+                            var indieDir = Launcher.GameDirectory(version);
                             foreach (var obj in (index["objects"] as JObject ?? new JObject()).Properties())
                             {
                                 var hash = (string)obj.Value?["hash"];
                                 if (string.IsNullOrEmpty(hash) || hash.Length < 2) continue;
-                                var path = Paths.AssetObjects + hash.Substring(0, 2) + "\\" + hash;
+                                var path = AssetLocalPath(index, obj.Name, hash, indieDir);
                                 // 资源数量可能有上万条，这里只查存在性与大小，补全时仍按 SHA1 校验
                                 CheckFile(missing, "资源 " + obj.Name, path, null,
                                     (long?)obj.Value?["size"] ?? -1, false);
@@ -149,6 +151,21 @@ namespace YCL.Minecraft
             catch (Exception ex) { Log.Warn("解析 " + path + " 失败：" + ex.Message); return null; }
         }
 
+        /// <summary>
+        /// 资源文件的本地路径。按索引的 map_to_resources / virtual 决定落盘位置
+        /// （PCL ModMinecraft.vb:2019-2047），否则走 objects/&lt;hash前2位&gt;/&lt;hash&gt;。
+        /// 不处理这两个字段的话，pre-1.6 的 virtual 索引和 1.6~1.7 的 map_to_resources 索引
+        /// 会把资源下到 objects/ 而游戏去别处找，结果是资源全缺（紫黑块、无声）。
+        /// </summary>
+        public static string AssetLocalPath(JObject index, string name, string hash, string indieDir)
+        {
+            if (index["map_to_resources"]?.Type == JTokenType.Boolean && (bool)index["map_to_resources"])
+                return Path.Combine(indieDir, "resources", name.Replace('/', '\\'));
+            if (index["virtual"]?.Type == JTokenType.Boolean && (bool)index["virtual"])
+                return Path.Combine(Paths.Assets.TrimEnd('\\'), "virtual", "legacy", name.Replace('/', '\\'));
+            return Paths.AssetObjects + hash.Substring(0, 2) + "\\" + hash;
+        }
+
         /// <summary>返回简短描述，便于弹窗。</summary>
         public static string Describe(List<string> missing, int max = 3)
         {
@@ -176,7 +193,7 @@ namespace YCL.Minecraft
             var client = json["downloads"]?["client"];
             if (client == null || string.IsNullOrEmpty((string)client["url"]))
                 throw new Exception("版本 JSON 里没有客户端下载地址，请先安装对应原版或缺失的前置版本。");
-            await Downloader.DownloadAsync((string)client["url"], version.JarPath,
+            await Downloader.DownloadAsync((string)client["url"], version.ResolvedJarPath,
                 (string)client["sha1"], (long?)client["size"] ?? -1, null, ct).ConfigureAwait(false);
             progress?.Report(new InstallProgress { Stage = "补全版本文件", Percent = 0.1, Detail = "客户端 jar" });
 
@@ -202,6 +219,7 @@ namespace YCL.Minecraft
                 var index = TryParse(indexPath);
                 if (index != null)
                 {
+                    var indieDir = Launcher.GameDirectory(version);
                     var files = new List<(string, string, string, long)>();
                     foreach (var obj in (index["objects"] as JObject ?? new JObject()).Properties())
                     {
@@ -209,7 +227,7 @@ namespace YCL.Minecraft
                         if (string.IsNullOrEmpty(hash) || hash.Length < 2) continue;
                         files.Add((
                             "https://resources.download.minecraft.net/" + hash.Substring(0, 2) + "/" + hash,
-                            Paths.AssetObjects + hash.Substring(0, 2) + "\\" + hash,
+                            AssetLocalPath(index, obj.Name, hash, indieDir),
                             hash, (long?)obj.Value?["size"] ?? -1));
                     }
                     progress?.Report(new InstallProgress { Stage = "补全游戏资源", Percent = 0.5, Detail = $"{files.Count} 个文件" });

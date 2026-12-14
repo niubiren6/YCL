@@ -32,10 +32,25 @@ namespace YCL.Minecraft
             JObject json;
             try { json = JObject.Parse(File.ReadAllText(version.JsonPath)); }
             catch (Exception ex) { throw new Exception("版本 JSON 损坏，无法启动：" + ex.Message, ex); }
+
+            // mainClass 必须存在（PCL ModMinecraft.vb:592）。原来只要有 minecraftArguments 就放行，
+            // 结果会在 Launcher 里静默回退到 net.minecraft.client.main.Main，把真实问题盖掉。
             if (string.IsNullOrWhiteSpace(version.MainClass) &&
-                string.IsNullOrWhiteSpace((string)json["mainClass"]) &&
-                string.IsNullOrWhiteSpace((string)json["minecraftArguments"]))
-                throw new Exception("版本 JSON 缺少 mainClass / minecraftArguments，版本状态异常，无法启动。");
+                string.IsNullOrWhiteSpace((string)json["mainClass"]))
+                throw new Exception("版本 JSON 缺少 mainClass，版本状态异常，无法启动。请重新安装该版本。");
+
+            // 前置版本必须存在（PCL ModMinecraft.vb:612-617 会直接标 Error）
+            var parentId = (string)json["inheritsFrom"];
+            if (!string.IsNullOrWhiteSpace(parentId))
+            {
+                var parentJson = Paths.Versions + parentId + "\\" + parentId + ".json";
+                if (!File.Exists(parentJson))
+                    throw new Exception($"需要安装 {parentId} 作为前置版本（它的 JSON 不存在）。\n" +
+                                        "请在版本页点「检查并补全」，或先安装该前置版本。");
+            }
+
+            // 路径里带 ! 或 ; 会让 Java 的 classpath / 资源路径解析出错
+            CheckPath(version.ResolvedJarPath, "客户端 jar 路径");
 
             if (account == null) throw new Exception("还没有登录账号。");
             if (string.IsNullOrWhiteSpace(account.Name)) throw new Exception("账号名称为空，请重新登录。");

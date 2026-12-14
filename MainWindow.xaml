@@ -836,13 +836,13 @@
 
                                 <StackPanel x:Name="JoinRoomPanel" Margin="0,14,0,0" Visibility="Collapsed">
                                     <TextBlock Text="房主分享的邀请码" Foreground="{DynamicResource Ink2}" Margin="0,0,0,6" />
-                                    <TextBox x:Name="LinkInvite" ToolTip="P1F40-A7K2M-Q9W3R" />
+                                    <TextBox x:Name="LinkInvite" ToolTip="P1F40-A7K2M-Q9W3R-0205E" />
                                     <CheckBox x:Name="LinkLastInviteCheck" Content="使用上次的邀请码" Margin="0,8,0,0" />
                                 </StackPanel>
 
-                                <TextBlock Text="发现节点" Foreground="{DynamicResource Ink2}" Margin="0,16,0,6" />
+                                <TextBlock Text="发现节点（仅创建房间时生效）" Foreground="{DynamicResource Ink2}" Margin="0,16,0,6" />
                                 <ComboBox x:Name="LinkNode" Width="320" HorizontalAlignment="Left" />
-                                <TextBlock Text="留空则用公共节点；房主与加入者须在同一网络。可在设置里填自定义节点。"
+                                <TextBlock Text="创建房间时默认按负载自动挑选；加入房间会按邀请码里记录的节点连接，无需手动选择。可在设置里填自定义节点。"
                                            Foreground="{DynamicResource Ink2}" FontSize="11.5" Margin="0,6,0,0" TextWrapping="Wrap" />
 
                                 <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
@@ -903,7 +903,7 @@
                                     <Button Content="复制" Style="{StaticResource GhostButton}" Click="LinkCopyInvite_Click"
                                             HorizontalAlignment="Right" Margin="0,0,2,0" Padding="12,4" />
                                 </Grid>
-                                <TextBlock Text="联机 IP（在 Minecraft 多人游戏中添加）" Foreground="{DynamicResource Ink2}" FontSize="12" Margin="0,12,0,0" />
+                                <TextBlock Text="联机地址（在 Minecraft 多人游戏页添加）" Foreground="{DynamicResource Ink2}" FontSize="12" Margin="0,12,0,0" />
                                 <Grid Margin="0,4,0,0">
                                     <TextBox x:Name="LinkIpOut" IsReadOnly="True" FontFamily="Consolas" FontSize="13" />
                                     <Button Content="复制" Style="{StaticResource GhostButton}" Click="LinkCopyIp_Click"
@@ -911,8 +911,8 @@
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                     <TextBlock x:Name="LinkPing" Text="延迟：—" Foreground="{DynamicResource Ink2}" />
-                                    <TextBlock x:Name="LinkPeers" Text="连接数：0" Foreground="{DynamicResource Ink2}" Margin="16,0,0,0" />
-                                    <Button Content="用此 IP 启动游戏" Style="{StaticResource GhostButton}" Click="LinkLaunchGame_Click" Margin="16,0,0,0" Padding="12,4" />
+                                    <TextBlock x:Name="LinkPeers" Text="房间人数：0" Foreground="{DynamicResource Ink2}" Margin="16,0,0,0" />
+                                    <Button Content="用此地址启动游戏" Style="{StaticResource GhostButton}" Click="LinkLaunchGame_Click" Margin="16,0,0,0" Padding="12,4" />
                                 </StackPanel>
                             </StackPanel>
                             <TextBox x:Name="LinkLog" Grid.Row="2" Margin="0,16,0,0" IsReadOnly="True" AcceptsReturn="True"
